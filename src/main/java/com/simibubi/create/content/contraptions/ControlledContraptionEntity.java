@@ -184,8 +184,9 @@ public class ControlledContraptionEntity extends AbstractContraptionEntity {
 			return false;
 		Direction facing = bc.getFacing();
 		Vec3 activeAreaOffset = actor.getActiveAreaOffset(context);
-		if (!activeAreaOffset.multiply(VecHelper.axisAlingedPlaneOf(Vec3.atLowerCornerOf(facing.getNormal())))
-			.equals(Vec3.ZERO))
+		Vec3 offAxisOffset = activeAreaOffset.multiply(VecHelper.axisAlingedPlaneOf(Vec3.atLowerCornerOf(facing.getNormal())));
+		// Vec3.equals distinguishes -0.0 from +0.0, including after masking a negative offset.
+		if (offAxisOffset.x != 0 || offAxisOffset.y != 0 || offAxisOffset.z != 0)
 			return false;
 		if (!VecHelper.onSameAxis(blockInfo.pos(), BlockPos.ZERO, facing.getAxis()))
 			return false;
