@@ -25,6 +25,8 @@ public class DamageTypeTagGen extends FabricTagProvider<DamageType> {
 				.add(AllDamageTypes.FAN_FIRE, AllDamageTypes.FAN_LAVA);
 		tag(DamageTypeTags.IS_EXPLOSION)
 				.add(AllDamageTypes.CUCKOO_SURPRISE);
+		tag(DamageTypeTags.IS_PROJECTILE)
+				.add(AllDamageTypes.POTATO_CANNON);
 	}
 
 	@Override
