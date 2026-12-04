@@ -8,6 +8,7 @@ import java.util.Set;
 
 import javax.annotation.Nullable;
 
+import com.simibubi.create.content.logistics.chute.ChuteBlock;
 import com.simibubi.create.foundation.advancement.AllAdvancements;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
@@ -290,6 +291,8 @@ public class FluidFillingBehaviour extends FluidManipulationBehaviour {
 
 	protected SpaceType getAtPos(Level world, BlockPos pos, Fluid toFill) {
 		BlockState blockState = world.getBlockState(pos);
+		if (blockState.getBlock() instanceof ChuteBlock && blockState.getValue(ChuteBlock.SHAPE) == ChuteBlock.Shape.ENCASED)
+			return SpaceType.BLOCKING;
 		FluidState fluidState = blockState.getFluidState();
 
 		if (blockState.hasProperty(BlockStateProperties.WATERLOGGED))
