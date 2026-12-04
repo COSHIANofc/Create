@@ -345,16 +345,16 @@ public class ArmBlockEntity extends KineticBlockEntity implements TransformableB
 	}
 
 	protected int getDistributableAmount(ArmInteractionPoint armInteractionPoint) {
+		ItemStack stack;
+		// Restore the source before previewing destinations, including paths back into that source.
 		try (Transaction t = TransferUtil.getTransaction()) {
-			ItemStack stack = armInteractionPoint.extract(t);
-
-			ItemStack remainder = stack.isEmpty() ? stack : simulateInsertion(stack);
-			if (ItemStack.isSameItem(stack, remainder)) {
-				return stack.getCount() - remainder.getCount();
-			} else {
-				return stack.getCount();
-			}
+			stack = armInteractionPoint.extract(t);
 		}
+
+		ItemStack remainder = stack.isEmpty() ? stack : simulateInsertion(stack);
+		if (ItemStack.isSameItem(stack, remainder))
+			return stack.getCount() - remainder.getCount();
+		return stack.getCount();
 	}
 
 	private ItemStack simulateInsertion(ItemStack stack) {

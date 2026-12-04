@@ -76,7 +76,6 @@ import net.fabricmc.fabric.api.registry.FuelRegistry;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.fabricmc.fabric.api.transfer.v1.storage.SlottedStorage;
 import net.fabricmc.fabric.api.transfer.v1.storage.StorageUtil;
-import net.fabricmc.fabric.api.transfer.v1.storage.StorageView;
 import net.fabricmc.fabric.api.transfer.v1.storage.base.CombinedSlottedStorage;
 import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 
@@ -1087,19 +1086,30 @@ public class Train {
 			if (fuelItems == null)
 				continue;
 
-			try (Transaction t = TransferUtil.getTransaction()) {
-				for (StorageView<ItemVariant> view : fuelItems.nonEmptyViews()) {
-					ItemVariant held = view.getResource();
-					Integer burnTime = FuelRegistry.INSTANCE.get(held.getItem());
-					if (burnTime == null || burnTime <= 0)
+			for (int slotIndex = 0; slotIndex < fuelItems.getSlotCount(); slotIndex++) {
+				var slot = fuelItems.getSlot(slotIndex);
+				ItemVariant held = slot.getResource();
+				if (held.isBlank())
+					continue;
+				Integer burnTime = FuelRegistry.INSTANCE.get(held.getItem());
+				if (burnTime == null || burnTime <= 0)
+					continue;
+
+				try (Transaction t = TransferUtil.getTransaction()) {
+					if (slot.extract(held, 1, t) != 1)
 						continue;
-					if (view.extract(held, 1, t) != 1)
-						continue;
-					fuelTicks += burnTime;
 					ItemStack containerItem = held.toStack().getRecipeRemainder();
-					if (!containerItem.isEmpty())
-						TransferUtil.insertItem(fuelItems, containerItem);
+					if (!containerItem.isEmpty()) {
+						ItemVariant remainder = ItemVariant.of(containerItem);
+						long count = containerItem.getCount();
+						long inserted = slot.insert(remainder, count, t);
+						if (inserted < count)
+							inserted += fuelItems.insert(remainder, count - inserted, t);
+						if (inserted != count)
+							continue;
+					}
 					t.commit();
+					fuelTicks += burnTime;
 					return;
 				}
 			}
