@@ -150,24 +150,24 @@ public class AllFanProcessingTypes {
 				.filter(AllRecipeTypes.CAN_BE_AUTOMATED);
 
 			RECIPE_WRAPPER.setItem(0, stack);
-			Optional<? extends AbstractCookingRecipe> smeltingRecipe = level.getRecipeManager()
-				.getRecipeFor(RecipeType.SMELTING, RECIPE_WRAPPER, level)
+			Optional<? extends AbstractCookingRecipe> cookingRecipe = level.getRecipeManager()
+				.getRecipeFor(RecipeType.BLASTING, RECIPE_WRAPPER, level)
 				.filter(AllRecipeTypes.CAN_BE_AUTOMATED);
 
-			if (!smeltingRecipe.isPresent()) {
+			if (!cookingRecipe.isPresent()) {
 				RECIPE_WRAPPER.setItem(0, stack);
-				smeltingRecipe = level.getRecipeManager()
-					.getRecipeFor(RecipeType.BLASTING, RECIPE_WRAPPER, level)
+				cookingRecipe = level.getRecipeManager()
+					.getRecipeFor(RecipeType.SMELTING, RECIPE_WRAPPER, level)
 					.filter(AllRecipeTypes.CAN_BE_AUTOMATED);
 			}
 
-			if (smeltingRecipe.isPresent()) {
+			if (cookingRecipe.isPresent()) {
 				RegistryAccess registryAccess = level.registryAccess();
 				if (!smokingRecipe.isPresent() || !ItemStack.isSameItem(smokingRecipe.get()
 						.getResultItem(registryAccess),
-					smeltingRecipe.get()
+					cookingRecipe.get()
 						.getResultItem(registryAccess))) {
-					return RecipeApplier.applyRecipeOn(level, stack, smeltingRecipe.get(),false);
+					return RecipeApplier.applyRecipeOn(level, stack, cookingRecipe.get(), false);
 				}
 			}
 
