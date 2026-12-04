@@ -336,7 +336,7 @@ public abstract class Contraption {
 		if (!movementAllowed(state, world, pos))
 			throw AssemblyException.unmovableBlock(pos, state);
 		if (state.getBlock() instanceof AbstractChassisBlock
-				&& !moveChassis(world, pos, forcedDirection, frontier, visited))
+				&& !moveChassis(world, pos, getChassisMovementDirection(forcedDirection), frontier, visited))
 			return false;
 
 		if (AllBlocks.BELT.has(state))
@@ -609,6 +609,11 @@ public abstract class Contraption {
 		}
 
 		return true;
+	}
+
+	// Some contraptions need a direction for chassis selection without forcing all block attachments.
+	protected @Nullable Direction getChassisMovementDirection(@Nullable Direction forcedDirection) {
+		return forcedDirection;
 	}
 
 	private boolean moveChassis(Level world, BlockPos pos, Direction movementDirection, Queue<BlockPos> frontier,
