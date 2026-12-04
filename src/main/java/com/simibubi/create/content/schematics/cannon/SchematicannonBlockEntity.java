@@ -529,7 +529,7 @@ public class SchematicannonBlockEntity extends SmartBlockEntity implements MenuP
 					ItemVariant variant = resource.resource();
 					ItemStack newStack = variant.toStack();
 					newStack.setDamageValue(newStack.getDamageValue() + 1);
-					if (stack.getDamageValue() < stack.getMaxDamage()) {
+					if (newStack.getDamageValue() < newStack.getMaxDamage()) {
 						// stack not broken, re-insert
 						ItemVariant newVariant = ItemVariant.of(newStack);
 						long inserted = storage.insert(newVariant, 1, t);
