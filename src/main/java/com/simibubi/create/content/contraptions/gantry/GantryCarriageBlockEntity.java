@@ -99,7 +99,7 @@ public class GantryCarriageBlockEntity extends KineticBlockEntity implements IDi
 
 		try {
 			lastException = null;
-			if (!contraption.assemble(level, worldPosition))
+			if (!contraption.assemble(level, worldPosition, movementDirection))
 				return;
 
 			sendData();
