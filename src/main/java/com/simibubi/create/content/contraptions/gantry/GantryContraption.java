@@ -15,6 +15,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 public class GantryContraption extends TranslatingContraption {
 
 	protected Direction facing;
+	private Direction assemblyMovementDirection;
 
 	public GantryContraption() {}
 
@@ -28,6 +29,20 @@ public class GantryContraption extends TranslatingContraption {
 			return false;
 		startMoving(world);
 		return true;
+	}
+
+	public boolean assemble(Level world, BlockPos pos, Direction movementDirection) throws AssemblyException {
+		assemblyMovementDirection = movementDirection;
+		try {
+			return assemble(world, pos);
+		} finally {
+			assemblyMovementDirection = null;
+		}
+	}
+
+	@Override
+	protected Direction getChassisMovementDirection(Direction forcedDirection) {
+		return assemblyMovementDirection != null ? assemblyMovementDirection : forcedDirection;
 	}
 
 	@Override
