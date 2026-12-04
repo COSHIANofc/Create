@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.simibubi.create.AllMenuTypes;
 import com.simibubi.create.foundation.gui.menu.MenuBase;
+import com.simibubi.create.foundation.utility.fabric.ReachUtil;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
@@ -12,6 +13,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
 
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -33,7 +35,7 @@ public class StockKeeperRequestMenu extends MenuBase<StockTickerBlockEntity> {
 
 	public static AbstractContainerMenu create(int pContainerId, Inventory pPlayerInventory,
 		StockTickerBlockEntity stockTickerBlockEntity) {
-		return new StockKeeperCategoryMenu(AllMenuTypes.STOCK_KEEPER_REQUEST.get(), pContainerId, pPlayerInventory,
+		return new StockKeeperRequestMenu(AllMenuTypes.STOCK_KEEPER_REQUEST.get(), pContainerId, pPlayerInventory,
 			stockTickerBlockEntity);
 	}
 
@@ -61,6 +63,12 @@ public class StockKeeperRequestMenu extends MenuBase<StockTickerBlockEntity> {
 
 	@Override
 	protected void saveData(StockTickerBlockEntity contentHolder) {}
+
+	@Override
+	public boolean stillValid(Player player) {
+		return contentHolder != null && !contentHolder.isRemoved() && player.position()
+			.closerThan(Vec3.atCenterOf(contentHolder.getBlockPos()), ReachUtil.reach(player) + 4);
+	}
 
 	@Override
 	public ItemStack quickMoveStack(Player pPlayer, int pIndex) {
