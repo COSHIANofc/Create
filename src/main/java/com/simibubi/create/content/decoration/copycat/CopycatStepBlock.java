@@ -75,10 +75,17 @@ public class CopycatStepBlock extends WaterloggedCopycatBlock {
 
 		BlockState toState = reader.getBlockState(toPos);
 
-		if (!toState.is(this))
-			return true;
-
 		Direction facing = state.getValue(FACING);
+		if (!toState.is(this)) {
+			if (face.getAxis() != Axis.Y || !canFaceBeOccluded(state, face)
+				|| fromPos.getY() != toPos.getY() || !toState.isCollisionShapeFullBlock(reader, toPos))
+				return true;
+
+			// A full neighbor can see the flush face, but not across the empty half of the step.
+			BlockPos offset = toPos.subtract(fromPos);
+			int alongFacing = facing.getAxis().choose(offset.getX(), 0, offset.getZ());
+			return alongFacing * facing.getAxisDirection().getStep() < 0;
+		}
 		BlockPos diff = fromPos.subtract(toPos);
 		int coord = facing.getAxis()
 			.choose(diff.getX(), diff.getY(), diff.getZ());
