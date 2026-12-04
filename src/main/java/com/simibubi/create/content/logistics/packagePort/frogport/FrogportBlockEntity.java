@@ -256,27 +256,24 @@ public class FrogportBlockEntity extends PackagePortBlockEntity implements IHave
 		if (handler == null)
 			return;
 
-		try (Transaction t = Transaction.openOuter()) {
-			boolean failed = false;
-			for (StorageView<ItemVariant> view : inventory.nonEmptyViews()) {
-				ItemVariant resource = view.getResource();
-				long extracted = view.extract(resource, view.getAmount(), t);
-				if (extracted <= 0)
+		boolean moved = false;
+		for (StorageView<ItemVariant> view : inventory.nonEmptyViews()) {
+			ItemVariant resource = view.getResource();
+			try (Transaction attempt = Transaction.openOuter()) {
+				if (view.extract(resource, 1, attempt) != 1)
 					continue;
 
-				long inserted = handler.insert(resource, extracted, t);
-				if (inserted != extracted) {
-					failed = true;
-					break;
+				if (handler.insert(resource, 1, attempt) != 1) {
+					failedLastExport = true;
+					continue;
 				}
-			}
-			if (failed) {
-				failedLastExport = true;
-			} else {
-				t.commit();
-				level.blockEntityChanged(worldPosition);
+
+				attempt.commit();
+				moved = true;
 			}
 		}
+		if (moved)
+			level.blockEntityChanged(worldPosition);
 	}
 
 	@Override
