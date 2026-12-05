@@ -18,8 +18,12 @@ public class TableClothFilteringBehaviour extends FilteringBehaviour {
 
 	public TableClothFilteringBehaviour(TableClothBlockEntity be) {
 		super(be, new TableClothFilterSlot(be));
-		withPredicate(is -> !(is.getItem() instanceof FilterItem) && !(is.getItem() instanceof ShoppingListItem));
+		withPredicate(TableClothFilteringBehaviour::isPaymentItem);
 		count = 1;
+	}
+
+	static boolean isPaymentItem(ItemStack stack) {
+		return !(stack.getItem() instanceof FilterItem) && !(stack.getItem() instanceof ShoppingListItem);
 	}
 
 	@Override
