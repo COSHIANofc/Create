@@ -80,7 +80,7 @@ public class FunnelMovementBehaviour implements MovementBehaviour {
 			.isEmpty())
 			return;
 
-		FilterItemStack filter = context.getFilterFromBE();
+		FilterItemStack filter = hasFilter ? context.getFilterFromBE() : FilterItemStack.empty();
 		int filterAmount = context.blockEntityData.getInt("FilterAmount");
 		boolean upTo = context.blockEntityData.getBoolean("UpTo");
 		filterAmount = hasFilter ? filterAmount : 1;
@@ -106,7 +106,7 @@ public class FunnelMovementBehaviour implements MovementBehaviour {
 		Level world = context.world;
 		List<Entity> items = world.getEntities((Entity) null, new AABB(pos),
 			e -> e instanceof ItemEntity || e instanceof PackageEntity);
-		FilterItemStack filter = context.getFilterFromBE();
+		FilterItemStack filter = hasFilter ? context.getFilterFromBE() : FilterItemStack.empty();
 
 		try (Transaction t = TransferUtil.getTransaction()) {
 			for (Entity entity : items) {
