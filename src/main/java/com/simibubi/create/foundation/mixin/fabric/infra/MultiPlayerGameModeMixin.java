@@ -2,11 +2,13 @@ package com.simibubi.create.foundation.mixin.fabric.infra;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.simibubi.create.content.logistics.tableCloth.TableClothPriceTagHit;
 import com.simibubi.create.infrastructure.fabric.ItemExtras;
 import com.simibubi.create.infrastructure.fabric.SecondaryUseBypassingBlock;
 
@@ -22,6 +24,12 @@ import net.fabricmc.fabric.api.util.TriState;
 
 @Mixin(MultiPlayerGameMode.class)
 public class MultiPlayerGameModeMixin {
+	// Fabric uses this argument for both UseBlockCallback and the sequenced interaction packet.
+	@ModifyVariable(method = "useItemOn", at = @At("HEAD"), argsOnly = true)
+	private BlockHitResult create$useHangingPriceTag(BlockHitResult hit, LocalPlayer player, InteractionHand hand) {
+		return TableClothPriceTagHit.forInteraction(player, hand, hit);
+	}
+
 	@ModifyExpressionValue(
 		method = "performUseItemOn",
 		at = @At(
