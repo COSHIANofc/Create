@@ -200,11 +200,11 @@ public abstract class FluidManipulationBehaviour extends BlockEntityBehaviour {
 					continue;
 
 				BlockPos offsetPos = currentPos.relative(side);
+				if (offsetPos.distSqr(rootPos) > maxRangeSq)
+					continue;
 				if (!world.isLoaded(offsetPos))
 					throw new ChunkNotLoadedException();
 				if (visited.contains(offsetPos))
-					continue;
-				if (offsetPos.distSqr(rootPos) > maxRangeSq)
 					continue;
 
 				FluidState nextFluidState = world.getFluidState(offsetPos);
