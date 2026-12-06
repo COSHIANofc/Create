@@ -172,15 +172,28 @@ public class FluidNetwork {
 		if (targets.isEmpty())
 			return;
 		for (Pair<BlockFace, Storage<FluidVariant>> pair : targets) {
-			if (pair.getSecond()
-				!= null && world.getGameTime() % 40 != 0)
+			boolean cached = pair.getSecond() != null;
+			if (cached && world.getGameTime() % 40 != 0)
 				continue;
-			PipeConnection pipeConnection = get(pair.getFirst());
-			if (pipeConnection == null)
+
+			BlockFace face = pair.getFirst();
+			boolean canDiscard = cached && isPresent(face) && world.isLoaded(face.getConnectedPos());
+			FluidTransportBehaviour pipe = getFluidTransfer(face.getPos());
+			PipeConnection connection = pipe == null ? null : pipe.getConnection(face.getFace());
+			if (connection == null) {
+				if (canDiscard && (pipe == null ? !world.getBlockState(face.getPos()).hasBlockEntity()
+					: !pipe.canHaveFlowToward(pipe.blockEntity.getBlockState(), face.getFace())))
+					pair.setSecond(Storage.empty());
 				continue;
-			pipeConnection.source.ifPresent(fs -> {
+			}
+
+			connection.source.ifPresent(fs -> {
 				if (fs.isEndpoint())
 					pair.setSecond(fs.provideHandler());
+				else if (canDiscard && (!world.getBlockState(face.getConnectedPos()).hasBlockEntity()
+					|| fs instanceof FlowSource.OtherPipe && FluidPropagator.getPipe(world, face.getConnectedPos()) != null))
+					// Keep the face on the 40-tick refresh while it has no destination.
+					pair.setSecond(Storage.empty());
 			});
 		}
 
