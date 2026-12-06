@@ -80,7 +80,7 @@ public class HosePulleyFluidHandler implements SingleSlotStorage<FluidVariant> {
 		drained = Math.min(maxAmount, available);
 		returned.setAmount(drained);
 		leftover.setAmount(available - drained);
-		if (!leftover.isEmpty())
+		if (!leftover.isEmpty() || !internalTank.isEmpty())
 			internalTank.setFluid(leftover, transaction);
 		return returned.getAmount();
 	}
