@@ -1,5 +1,6 @@
 package com.simibubi.create.compat.trainmap;
 
+import java.lang.reflect.Field;
 import java.util.List;
 
 import com.mojang.blaze3d.platform.Window;
@@ -19,12 +20,27 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import xaero.map.gui.GuiMap;
-import xaero.map.gui.ScreenBase;
 
 public class XaeroTrainMap {
 	private static boolean requesting;
 	private static ResourceKey<Level> renderedDimension;
 	private static boolean encounteredException = false;
+	private static final ClassValue<Field> SCREEN_PARENT_FIELDS = new ClassValue<>() {
+		@Override
+		protected Field computeValue(Class<?> screenClass) {
+			for (Class<?> type = screenClass; type != null; type = type.getSuperclass()) {
+				String name = type.getName();
+				if (!name.equals("xaero.map.gui.ScreenBase") && !name.equals("xaero.lib.client.gui.ScreenBase"))
+					continue;
+				try {
+					return type.getField("parent");
+				} catch (NoSuchFieldException e) {
+					throw new IllegalStateException("Xaero screen base has no parent field: " + name, e);
+				}
+			}
+			return null;
+		}
+	};
 
 	public static void tick() {
 		if (!AllConfigs.client().showTrainMapOverlay.get() || !isMapOpen(Minecraft.getInstance().screen)) {
@@ -120,12 +136,12 @@ public class XaeroTrainMap {
 	}
 
 	public static boolean isMapOpen(Screen screen) {
-		if (encounteredException)
+		if (encounteredException || screen == null)
 			return false;
 
 		try {
-			return screen instanceof ScreenBase screenBase &&
-				(screenBase instanceof GuiMap || screenBase.parent instanceof GuiMap);
+			Field parentField = SCREEN_PARENT_FIELDS.get(screen.getClass());
+			return parentField != null && (screen instanceof GuiMap || parentField.get(screen) instanceof GuiMap);
 		} catch (Exception e) {
 			Create.LOGGER.error("Failed to check if Xaero's World Map was open for train map integration:", e);
 			encounteredException = true;
