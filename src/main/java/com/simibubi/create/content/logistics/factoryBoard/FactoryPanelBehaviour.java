@@ -477,10 +477,15 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 				new PackageOrderWithCrafts(new PackageOrder(new ArrayList<>(entry.getValue())), craftingContext.orderedCrafts());
 			Multimap<PackagerBlockEntity, PackagingRequest> request =
 				LogisticsManager.findPackagersForRequest(entry.getKey(), order, null, recipeAddress);
-			if (request.isEmpty())
+			InventorySummary planned = new InventorySummary();
+			request.values().forEach(proposed -> planned.add(proposed.item(), proposed.getCount()));
+			if (request.isEmpty() || order.stacks().stream().anyMatch(wanted -> planned.getCountOf(wanted.stack) < wanted.count))
 				return;
 			requests.add(request);
 		}
+
+		if (!LogisticsManager.canFulfillCombinedRequests(requests))
+			return;
 
 		// Check if any packager is busy - cancel all
 		for (Multimap<PackagerBlockEntity, PackagingRequest> entry : requests)

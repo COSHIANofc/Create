@@ -31,6 +31,7 @@ import com.simibubi.create.foundation.utility.TickBasedCache;
 
 import net.createmod.catnip.data.Pair;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.registries.BuiltInRegistries;
 
 public class LogisticsManager {
 
@@ -209,6 +210,56 @@ public class LogisticsManager {
 		IdentifiedInventory identifiedInventory = packager.targetInventory.getIdentifiedInventory();
 		InventoryIdentifier result = identifiedInventory != null ? identifiedInventory.identifier() : null;
 		return result;
+	}
+
+	/**
+	 * Factory gauges can plan several frequencies before dispatching any of them. A single
+	 * compacting inventory may be linked to more than one frequency, so per-frequency
+	 * reservation tests alone are insufficient.
+	 */
+	public static boolean canFulfillCombinedRequests(List<Multimap<PackagerBlockEntity, PackagingRequest>> groups) {
+		if (groups.size() < 2)
+			return true;
+		record Allocation(PackagerBlockEntity packager, IdentifiedInventory inventory, PackagingRequest request) {}
+		List<Allocation> allocations = new ArrayList<>();
+		for (Multimap<PackagerBlockEntity, PackagingRequest> group : groups) {
+			for (Map.Entry<PackagerBlockEntity, PackagingRequest> entry : group.entries()) {
+				PackagerBlockEntity packager = entry.getKey();
+				if (packager.targetInventory.getInventoryRefreshingIfInvalidated() == null)
+					return false;
+				IdentifiedInventory inventory = packager.targetInventory.getIdentifiedInventory();
+				if (inventory == null)
+					return false;
+				List<PackagingRequest> prior = new ArrayList<>();
+				for (Allocation allocation : allocations) {
+					if (allocation.packager().getLevel() != packager.getLevel())
+						continue;
+					if (allocation.packager() == packager || allocation.inventory().handler() == inventory.handler()
+						|| packager.isTargetingSameInventory(allocation.inventory())
+						|| allocation.packager().isTargetingSameInventory(inventory)
+						|| targetsSameCompactingDrawer(packager, allocation.packager()))
+						prior.add(allocation.request());
+				}
+				PackagingRequest request = entry.getValue();
+				if (!prior.isEmpty() && packager.availableAfterRequests(prior, request.item(), request.getCount()) < request.getCount())
+					return false;
+				allocations.add(new Allocation(packager, inventory, request));
+			}
+		}
+		return true;
+	}
+
+	// Storage Drawers creates a different sided wrapper for each face of the same
+	// compacting block. The fallback identifier can therefore differ despite a shared pool.
+	private static boolean targetsSameCompactingDrawer(PackagerBlockEntity a, PackagerBlockEntity b) {
+		var aPos = a.targetInventory.getTarget().getOpposite().getPos();
+		var bPos = b.targetInventory.getTarget().getOpposite().getPos();
+		var level = a.getLevel();
+		if (level == null || level != b.getLevel() || !aPos.equals(bPos) || !level.isLoaded(aPos))
+			return false;
+		var id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(aPos).getBlock());
+		return id.getNamespace().equals("storagedrawers")
+			&& (id.getPath().startsWith("compacting_") || id.getPath().startsWith("framed_compacting_"));
 	}
 
 	public static void performPackageRequests(Multimap<PackagerBlockEntity, PackagingRequest> requests) {
