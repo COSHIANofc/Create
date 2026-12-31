@@ -12,7 +12,6 @@ import com.simibubi.create.content.logistics.box.PackageItem;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
-import com.simibubi.create.foundation.item.ItemHelper;
 import com.simibubi.create.foundation.item.SmartInventory;
 import com.simibubi.create.foundation.utility.CreateLang;
 
@@ -209,7 +208,7 @@ public abstract class PackagePortBlockEntity extends SmartBlockEntity implements
 	}
 
 	public int getComparatorOutput() {
-		return ItemHelper.calcRedstoneFromInventory(inventory);
+		return AbstractContainerMenu.getRedstoneSignalFromContainer(inventory);
 	}
 
 }
