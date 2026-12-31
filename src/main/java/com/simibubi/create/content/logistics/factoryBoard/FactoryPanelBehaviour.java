@@ -507,7 +507,7 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 
 		FactoryPanelBlockEntity panelBE = panelBE();
 		PackagerBlockEntity packager = panelBE.getRestockedPackager();
-		if (packager == null || !packager.targetInventory.hasInventory())
+		if (packager == null || packager.targetInventory.getInventoryRefreshingIfInvalidated() == null)
 			return;
 
 		int availableOnNetwork = LogisticsManager.getStockOf(network, item, packager.targetInventory.getIdentifiedInventory());

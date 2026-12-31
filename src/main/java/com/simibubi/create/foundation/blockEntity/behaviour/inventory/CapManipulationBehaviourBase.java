@@ -90,6 +90,20 @@ public abstract class CapManipulationBehaviourBase<T, S extends CapManipulationB
 	}
 
 	/**
+	 * A simulated extraction can cause a neighbour update, invalidating the provider even if
+	 * the transfer rolled back. Stock allocation may need the same loaded inventory again
+	 * in this tick. Refresh only a pending invalidation; never request an unloaded chunk.
+	 */
+	@Nullable
+	public Storage<T> getInventoryRefreshingIfInvalidated() {
+		if (findNewNextTick && targetStorageProvider == null && getWorld() != null && !getWorld().isClientSide) {
+			findNewNextTick = false;
+			findNewCapability();
+		}
+		return getInventory();
+	}
+
+	/**
 	 * Get the target of this is behavior, which is the face of the owner BlockEntity that acts as the interface.
 	 * To get the BlockFace to use for capability lookup, call getOpposite on the result.
 	 */

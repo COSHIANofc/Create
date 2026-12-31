@@ -196,7 +196,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	}
 
 	public InventorySummary getAvailableItems(boolean scanInputSlots) {
-		Storage<ItemVariant> targetInv = targetInventory.getInventory();
+		Storage<ItemVariant> targetInv = targetInventory.getInventoryRefreshingIfInvalidated();
 		if (availableItems != null && displayAvailableItems != null && visibleInputItems != null
 			&& invVersionTracker.stillWaiting(targetInv))
 			return scanInputSlots ? visibleInputItems : displayAvailableItems;
@@ -241,7 +241,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	public int availableAfterRequests(Collection<PackagingRequest> previous, ItemStack item, int requested) {
 		if (previous.isEmpty())
 			return requested;
-		Storage<ItemVariant> target = targetInventory.getInventory();
+		Storage<ItemVariant> target = targetInventory.getInventoryRefreshingIfInvalidated();
 		if (target == null || target instanceof PackagerItemHandler)
 			return 0;
 		if (target instanceof BottomlessItemHandler)
@@ -428,7 +428,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		if (queuedRequests == null && (!heldBox.isEmpty() || animationTicks != 0 || buttonCooldown > 0))
 			return;
 
-		Storage<ItemVariant> targetInv = targetInventory.getInventory();
+		Storage<ItemVariant> targetInv = targetInventory.getInventoryRefreshingIfInvalidated();
 		if (targetInv == null || targetInv instanceof PackagerItemHandler)
 			return;
 
@@ -683,7 +683,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		if (inventory == null)
 			return false;
 
-		Storage<ItemVariant> targetHandler = this.targetInventory.getInventory();
+		Storage<ItemVariant> targetHandler = this.targetInventory.getInventoryRefreshingIfInvalidated();
 		if (targetHandler == null)
 			return false;
 

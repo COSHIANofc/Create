@@ -202,7 +202,7 @@ public class LogisticsManager {
 		}
 
 		PackagerBlockEntity packager = plbe.getPackager();
-		if (packager == null || !packager.targetInventory.hasInventory()) {
+		if (packager == null || packager.targetInventory.getInventoryRefreshingIfInvalidated() == null) {
 			return null;
 		}
 
