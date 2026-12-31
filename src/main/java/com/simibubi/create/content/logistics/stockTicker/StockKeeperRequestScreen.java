@@ -1482,7 +1482,68 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 		}
 	}
 
+	/** Validate a recipe-viewer order against the same stock and slot limits as manual orders. */
+	public boolean canOrderRecipe(CraftingRecipe recipe) {
+		if (isSchematicListMode() || blockEntity == null || blockEntity.getLevel() == null
+			|| searchBox == null || recipe.isSpecial() || recipe.getIngredients().size() > 9
+			|| recipe.getIngredients().stream().allMatch(Ingredient::isEmpty)
+			|| recipesToOrder.stream().anyMatch(order -> order.recipe.getId().equals(recipe.getId())))
+			return false;
+
+		ItemStack result = recipe.getResultItem(blockEntity.getLevel().registryAccess());
+		InventorySummary summary = blockEntity.getLastClientsideStockSnapshotAsSummary();
+		if (result.isEmpty() || summary == null || itemsToOrder.size() >= 9)
+			return false;
+
+		CraftableBigItemStack candidate = new CraftableBigItemStack(result, recipe);
+		// A single craft needs at most one item per nonempty ingredient slot. Avoid scanning
+		// unnecessarily large stock counts when EMI repeatedly checks the fill button.
+		int limit = recipe.getIngredients().size();
+		return maxCraftable(candidate, summary, stack -> boundedStockModifier(summary, stack, limit),
+			9 - itemsToOrder.size()).getFirst() >= result.getCount();
+	}
+
+	public boolean orderRecipe(CraftingRecipe recipe, int batches) {
+		if (batches <= 0 || !canOrderRecipe(recipe))
+			return false;
+		ItemStack result = recipe.getResultItem(blockEntity.getLevel().registryAccess());
+		List<BigItemStack> previousItems = new ArrayList<>(itemsToOrder);
+		List<Integer> previousItemCounts = previousItems.stream().map(entry -> entry.count).toList();
+		List<Integer> previousRecipeCounts = recipesToOrder.stream().map(entry -> entry.count).toList();
+		boolean previousCraftingPackage = canRequestCraftingPackage;
+		CraftableBigItemStack order = new CraftableBigItemStack(result, recipe);
+		order.count = 0;
+		recipesToOrder.add(order);
+		int requested = (int) Math.min(result.getMaxStackSize(), (long) result.getCount() * batches);
+		requestCraftable(order, requested, true);
+		if (order.count <= 0) {
+			recipesToOrder.remove(order);
+			itemsToOrder.clear();
+			itemsToOrder.addAll(previousItems);
+			for (int i = 0; i < previousItems.size(); i++)
+				previousItems.get(i).count = previousItemCounts.get(i);
+			for (int i = 0; i < recipesToOrder.size(); i++)
+				recipesToOrder.get(i).count = previousRecipeCounts.get(i);
+			canRequestCraftingPackage = previousCraftingPackage;
+			return false;
+		}
+		searchBox.setValue("");
+		refreshSearchNextTick = true;
+		return true;
+	}
+
+	private int boundedStockModifier(InventorySummary summary, ItemStack stack, int limit) {
+		int stock = summary.getCountOf(stack);
+		BigItemStack ordered = getOrderForItem(stack);
+		int available = Math.max(0, stock - (ordered == null ? 0 : ordered.count));
+		return Math.min(available, limit) - stock;
+	}
+
 	public void requestCraftable(CraftableBigItemStack cbis, int requestedDifference) {
+		requestCraftable(cbis, requestedDifference, false);
+	}
+
+	private void requestCraftable(CraftableBigItemStack cbis, int requestedDifference, boolean bounded) {
 		boolean takeOrdersAway = requestedDifference < 0;
 		if (takeOrdersAway)
 			requestedDifference = Math.max(-cbis.count, requestedDifference);
@@ -1494,6 +1555,13 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 			BigItemStack ordered = getOrderForItem(stack);
 			return ordered == null ? 0 : -ordered.count;
 		};
+
+		if (bounded && !takeOrdersAway) {
+			InventorySummary currentStock = availableItems;
+			int outputCount = cbis.getOutputCount(blockEntity.getLevel());
+			int perItemLimit = Mth.ceil(requestedDifference / (float) outputCount) * cbis.getIngredients().size();
+			countModifier = stack -> boundedStockModifier(currentStock, stack, perItemLimit);
+		}
 
 		if (takeOrdersAway) {
 			availableItems = new InventorySummary();

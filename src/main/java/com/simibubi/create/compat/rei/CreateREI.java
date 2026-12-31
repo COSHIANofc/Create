@@ -353,6 +353,7 @@ public class CreateREI implements REIClientPlugin {
 	@Override
 	public void registerTransferHandlers(TransferHandlerRegistry registry) {
 		registry.register(new BlueprintTransferHandler());
+		registry.register(new StockKeeperTransferHandler());
 	}
 
 //	@Override // FIXME RECIPE VIEWERS
