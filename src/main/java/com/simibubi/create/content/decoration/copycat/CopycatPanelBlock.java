@@ -49,6 +49,15 @@ public class CopycatPanelBlock extends WaterloggedCopycatBlock {
 		registerDefaultState(defaultBlockState().setValue(FACING, Direction.UP));
 	}
 
+	/**
+	 * More Culling 0.24.x mixes its culling API into Block. Its static model culling
+	 * cannot account for this panel's dynamically copied material. Keep Create's
+	 * normal per-face logic for the panel without a hard dependency on More Culling.
+	 */
+	public boolean canCull() {
+		return false;
+	}
+
 	@Override
 	public boolean isAcceptedRegardless(BlockState material) {
 		return CopycatSpecialCases.isBarsMaterial(material) || CopycatSpecialCases.isTrapdoorMaterial(material);
