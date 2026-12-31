@@ -13,7 +13,7 @@ import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
 final class SharedStockScanner {
 	private SharedStockScanner() {}
 
-	record Scan<T>(Map<T, Long> sequential, Map<T, Long> independentlyAvailable) {}
+	record Scan<T>(Map<T, Long> sequential, Map<T, Long> independentlyAvailable, Map<T, Long> visible) {}
 
 	static <T> Scan<T> scanWithSequential(Storage<T> storage) {
 		Map<T, Long> visible = new LinkedHashMap<>();
@@ -46,7 +46,7 @@ final class SharedStockScanner {
 					independent.put(resource, independentlyAvailable);
 			}
 		}
-		return new Scan<>(sequential, independent);
+		return new Scan<>(sequential, independent, visible);
 	}
 
 	/** Replay earlier allocations and check the new amount in the same rolled-back transaction. */

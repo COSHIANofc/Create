@@ -95,8 +95,9 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	public String customComputerAddress;
 
 	private InventorySummary availableItems;
-	// Only the sequential summary is persisted and used for arrival promises.
+	// The sequential summary tracks network arrivals; raw input counts track restock arrivals.
 	private InventorySummary displayAvailableItems;
+	private InventorySummary visibleInputItems;
 	private VersionedInventoryTrackerBehaviour invVersionTracker;
 
 	private AdvancementBehaviour advancements;
@@ -195,41 +196,45 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	}
 
 	public InventorySummary getAvailableItems(boolean scanInputSlots) {
-		if (availableItems != null && displayAvailableItems != null && invVersionTracker.stillWaiting(targetInventory.getInventory()))
-			return scanInputSlots ? availableItems : displayAvailableItems;
-
-		InventorySummary availableItems = new InventorySummary();
-
 		Storage<ItemVariant> targetInv = targetInventory.getInventory();
+		if (availableItems != null && displayAvailableItems != null && visibleInputItems != null
+			&& invVersionTracker.stillWaiting(targetInv))
+			return scanInputSlots ? visibleInputItems : displayAvailableItems;
+
+		InventorySummary sequential = new InventorySummary();
+		InventorySummary display = new InventorySummary();
+		InventorySummary visible = new InventorySummary();
+
 		if (targetInv == null || targetInv instanceof PackagerItemHandler) {
-			this.availableItems = availableItems;
-			this.displayAvailableItems = availableItems;
-			return availableItems;
+			this.availableItems = sequential;
+			this.displayAvailableItems = display;
+			this.visibleInputItems = visible;
+			return scanInputSlots ? visible : display;
 		}
 
 		if (targetInv instanceof BottomlessItemHandler bih) {
-			availableItems.add(bih.getStackInSlot(0), BigItemStack.INF);
-			this.availableItems = availableItems;
-			this.displayAvailableItems = availableItems;
-			return availableItems;
+			sequential.add(bih.getStackInSlot(0), BigItemStack.INF);
+			this.availableItems = sequential;
+			this.displayAvailableItems = sequential;
+			this.visibleInputItems = sequential;
+			return sequential;
 		}
 
-		InventorySummary display = new InventorySummary();
-		if (scanInputSlots) {
-			for (StorageView<ItemVariant> view : targetInv.nonEmptyViews())
-				availableItems.add(view.getResource(), view.getAmount());
-			display = availableItems;
-		} else {
-			SharedStockScanner.Scan<ItemVariant> scan = SharedStockScanner.scanWithSequential(targetInv);
-			scan.sequential().forEach(availableItems::add);
-			scan.independentlyAvailable().forEach(display::add);
-		}
+		// Capture all three modes from the same version. A raw input-slot request must
+		// never replace the extractable stock summary used to allocate packages.
+		SharedStockScanner.Scan<ItemVariant> scan = SharedStockScanner.scanWithSequential(targetInv);
+		scan.sequential().forEach(sequential::add);
+		scan.independentlyAvailable().forEach(display::add);
+		scan.visible().forEach(visible::add);
 
-		invVersionTracker.awaitNewVersion(targetInventory.getInventory());
-		submitNewArrivals(this.availableItems, availableItems);
-		this.availableItems = availableItems;
+		invVersionTracker.awaitNewVersion(targetInv);
+		// A legacy LastSummary may have held either measure. Without a separately
+		// persisted raw baseline, establish one without crediting a fictitious delivery.
+		submitNewArrivals(this.availableItems, sequential, this.visibleInputItems, visible);
+		this.availableItems = sequential;
 		this.displayAvailableItems = display;
-		return scanInputSlots ? availableItems : display;
+		this.visibleInputItems = visible;
+		return scanInputSlots ? visible : display;
 	}
 
 	/** Verify this additional request against earlier allocations to the same packager, without mutation. */
@@ -246,11 +251,13 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		return (int) SharedStockScanner.availableAfter(target, reserved, ItemVariant.of(item), requested);
 	}
 
-	private void submitNewArrivals(InventorySummary before, InventorySummary after) {
-		if (before == null || after.isEmpty())
+	private void submitNewArrivals(InventorySummary before, InventorySummary after,
+		InventorySummary beforeInput, InventorySummary afterInput) {
+		if (before == null && beforeInput == null)
 			return;
 
-		Set<RequestPromiseQueue> promiseQueues = new HashSet<>();
+		Set<RequestPromiseQueue> networkPromises = new HashSet<>();
+		Set<RequestPromiseQueue> restockerPromises = new HashSet<>();
 
 		for (Direction d : Iterate.directions) {
 			if (!level.isLoaded(worldPosition.relative(d)))
@@ -267,7 +274,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 				for (FactoryPanelBehaviour behaviour : fpbe.panels.values()) {
 					if (!behaviour.isActive())
 						continue;
-					promiseQueues.add(behaviour.restockerPromises);
+					restockerPromises.add(behaviour.restockerPromises);
 				}
 			}
 
@@ -279,19 +286,24 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 				UUID freqId = plbe.behaviour.freqId;
 				if (!Create.LOGISTICS.hasQueuedPromises(freqId))
 					continue;
-				promiseQueues.add(Create.LOGISTICS.getQueuedPromises(freqId));
+				networkPromises.add(Create.LOGISTICS.getQueuedPromises(freqId));
 			}
 		}
 
-		if (promiseQueues.isEmpty())
-			return;
+		creditArrivals(networkPromises, before, after);
+		creditArrivals(restockerPromises, beforeInput, afterInput);
+	}
 
-		for (BigItemStack entry : after.getStacks())
-			before.add(entry.stack, -entry.count);
-		for (RequestPromiseQueue queue : promiseQueues)
-			for (BigItemStack entry : before.getStacks())
-				if (entry.count < 0)
-					queue.itemEnteredSystem(entry.stack, -entry.count);
+	private static void creditArrivals(Set<RequestPromiseQueue> queues, InventorySummary before, InventorySummary after) {
+		if (queues.isEmpty() || before == null || after.isEmpty())
+			return;
+		for (BigItemStack entry : after.getStacks()) {
+			int arrived = entry.count - before.getCountOf(entry.stack);
+			if (arrived <= 0)
+				continue;
+			for (RequestPromiseQueue queue : queues)
+				queue.itemEnteredSystem(entry.stack, arrived);
+		}
 	}
 
 	@Override
@@ -612,6 +624,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		queuedExitingPackages = NBTHelper.readCompoundList(compound.getList("QueuedExitingPackages", Tag.TAG_COMPOUND), BigItemStack::read);
 		if (compound.contains("LastSummary"))
 			availableItems = InventorySummary.read(compound.getCompound("LastSummary"));
+		visibleInputItems = compound.contains("LastInputSummary")
+			? InventorySummary.read(compound.getCompound("LastInputSummary")) : null;
 	}
 
 	@Override
@@ -630,6 +644,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		compound.put("QueuedExitingPackages", NBTHelper.writeCompoundList(queuedExitingPackages, BigItemStack::write));
 		if (availableItems != null)
 			compound.put("LastSummary", availableItems.write());
+		if (visibleInputItems != null)
+			compound.put("LastInputSummary", visibleInputItems.write());
 	}
 
 	@Override
