@@ -27,6 +27,7 @@ import com.simibubi.create.content.logistics.factoryBoard.FactoryPanelBlock.Pane
 import com.simibubi.create.content.logistics.filter.FilterItem;
 import com.simibubi.create.content.logistics.filter.FilterItemStack;
 import com.simibubi.create.content.logistics.packagePort.frogport.FrogportBlockEntity;
+import com.simibubi.create.content.logistics.packager.IdentifiedInventory;
 import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.packager.PackagerBlockEntity;
 import com.simibubi.create.content.logistics.packager.PackagingRequest;
@@ -515,7 +516,10 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 		if (packager == null || packager.targetInventory.getInventoryRefreshingIfInvalidated() == null)
 			return;
 
-		int availableOnNetwork = LogisticsManager.getStockOf(network, item, packager.targetInventory.getIdentifiedInventory());
+		IdentifiedInventory ignoredInventory = packager.targetInventory.getIdentifiedInventory();
+		if (ignoredInventory == null)
+			return;
+		int availableOnNetwork = LogisticsManager.getStockOf(network, item, ignoredInventory);
 		if (availableOnNetwork == 0) {
 			sendEffect(getPanelPosition(), false);
 			return;
@@ -533,7 +537,7 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 		sendEffect(getPanelPosition(), true);
 
 		if (!LogisticsManager.broadcastPackageRequest(network, RequestType.RESTOCK, order,
-			packager.targetInventory.getIdentifiedInventory(), recipeAddress))
+			ignoredInventory, recipeAddress))
 			return;
 
 		restockerPromises.add(new RequestPromise(orderedItem));

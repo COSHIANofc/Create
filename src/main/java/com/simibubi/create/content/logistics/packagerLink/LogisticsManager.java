@@ -21,6 +21,7 @@ import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.Multimap;
 import com.simibubi.create.api.packager.InventoryIdentifier;
 import com.simibubi.create.content.logistics.BigItemStack;
+import com.simibubi.create.content.logistics.packager.AllInventoryIdentifiers;
 import com.simibubi.create.content.logistics.packager.IdentifiedInventory;
 import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.packager.PackagerBlockEntity;
@@ -31,7 +32,6 @@ import com.simibubi.create.foundation.utility.TickBasedCache;
 
 import net.createmod.catnip.data.Pair;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
@@ -272,9 +272,7 @@ public class LogisticsManager {
 		var level = packager.getLevel();
 		if (level == null || !level.isLoaded(pos))
 			return null;
-		var id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock());
-		if (id.getNamespace().equals("storagedrawers")
-			&& (id.getPath().startsWith("compacting_") || id.getPath().startsWith("framed_compacting_")))
+		if (AllInventoryIdentifiers.isCompactingDrawer(level.getBlockState(pos).getBlock()))
 			return new CompactingDrawerKey(level, pos.immutable());
 		return null;
 	}
