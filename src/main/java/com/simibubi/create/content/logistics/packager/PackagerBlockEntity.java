@@ -688,6 +688,9 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			return false;
 
 		if (inventory.identifier() != null) {
+			if (inventory.identifier() instanceof AllInventoryIdentifiers.CompactingDrawerInventory drawer
+				&& (level == null || !drawer.dimension().equals(level.dimension())))
+				return false;
 			BlockFace face = this.targetInventory.getTarget().getOpposite();
 			return inventory.identifier().contains(face);
 		} else {
