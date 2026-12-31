@@ -1,5 +1,7 @@
 package com.simibubi.create.content.decoration.copycat;
 
+import java.util.Optional;
+
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -35,7 +37,9 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 public class CopycatPanelBlock extends WaterloggedCopycatBlock {
@@ -56,6 +60,34 @@ public class CopycatPanelBlock extends WaterloggedCopycatBlock {
 	 */
 	public boolean canCull() {
 		return false;
+	}
+
+	/**
+	 * More Culling 0.24.x's Sodium hook calls its culling utility without checking canCull().
+	 * Copycat panels use an air model and emit material quads dynamically, so a static
+	 * "has quads" check may discard a visible face even next to air. Provide the ordinary
+	 * Sodium shape decision at the optional MoreBlockCulling hook instead.
+	 */
+	public boolean usesCustomShouldDrawFace(BlockState state) {
+		return true;
+	}
+
+	public Optional<Boolean> customShouldDrawFace(BlockGetter world, BlockState state, BlockState neighbour,
+		BlockPos pos, BlockPos neighbourPos, Direction side) {
+		return Optional.of(shouldDrawCopycatFace(world, state, neighbour, pos, neighbourPos, side));
+	}
+
+	private static boolean shouldDrawCopycatFace(BlockGetter world, BlockState state, BlockState neighbour,
+		BlockPos pos, BlockPos neighbourPos, Direction side) {
+		if (state.skipRendering(neighbour, side))
+			return false;
+		if (!neighbour.canOcclude())
+			return true;
+		VoxelShape self = state.getFaceOcclusionShape(world, pos, side);
+		if (self.isEmpty())
+			return true;
+		VoxelShape other = neighbour.getFaceOcclusionShape(world, neighbourPos, side.getOpposite());
+		return other.isEmpty() || Shapes.joinIsNotEmpty(self, other, BooleanOp.ONLY_FIRST);
 	}
 
 	@Override
