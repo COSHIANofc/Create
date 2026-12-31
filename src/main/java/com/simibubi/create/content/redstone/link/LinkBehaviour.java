@@ -17,11 +17,15 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import net.createmod.catnip.data.Couple;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
 public class LinkBehaviour extends BlockEntityBehaviour implements IRedstoneLinkable, ClipboardCloneable {
@@ -42,6 +46,7 @@ public class LinkBehaviour extends BlockEntityBehaviour implements IRedstoneLink
 	private Mode mode;
 	private IntSupplier transmission;
 	private IntConsumer signalCallback;
+	private boolean needsNetworkRegistration;
 
 	protected LinkBehaviour(SmartBlockEntity be, Pair<ValueBoxTransform, ValueBoxTransform> slots) {
 		super(be);
@@ -112,12 +117,24 @@ public class LinkBehaviour extends BlockEntityBehaviour implements IRedstoneLink
 	}
 
 	@Override
+	public void tick() {
+		super.tick();
+		// A temporarily unready chunk can be removed from the network without the block entity
+		// being removed. Register again only once the existing entity is visible in its full chunk.
+		if (needsNetworkRegistration && getWorld() instanceof ServerLevel && isAlive()) {
+			needsNetworkRegistration = false;
+			getHandler().addToNetwork(getWorld(), this);
+		}
+	}
+
+	@Override
 	public Couple<Frequency> getNetworkKey() {
 		return Couple.create(frequencyFirst, frequencyLast);
 	}
 
 	@Override
 	public void unload() {
+		needsNetworkRegistration = false;
 		super.unload();
 		if (getWorld().isClientSide)
 			return;
@@ -211,13 +228,29 @@ public class LinkBehaviour extends BlockEntityBehaviour implements IRedstoneLink
 	public boolean isAlive() {
 		Level level = getWorld();
 		BlockPos pos = getPos();
-		if (blockEntity.isChunkUnloaded())
+		if (blockEntity.isChunkUnloaded() || blockEntity.isRemoved()) {
+			needsNetworkRegistration = false;
 			return false;
-		if (blockEntity.isRemoved())
+		}
+		if (level instanceof ServerLevel server) {
+			if (!server.isLoaded(pos)) {
+				needsNetworkRegistration = true;
+				return false;
+			}
+			LevelChunk chunk = server.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+				SectionPos.blockToSectionCoord(pos.getZ()));
+			if (chunk == null) {
+				needsNetworkRegistration = true;
+				return false;
+			}
+			// Do not request a chunk ticket or materialize a pending block entity just to check identity.
+			BlockEntity existing = chunk.getBlockEntities().get(pos);
+			if (existing == blockEntity)
+				return true;
+			needsNetworkRegistration = existing == null;
 			return false;
-		if (!level.isLoaded(pos))
-			return false;
-		return level.getBlockEntity(pos) == blockEntity;
+		}
+		return level != null && level.isLoaded(pos) && level.getBlockEntity(pos) == blockEntity;
 	}
 
 	@Override
