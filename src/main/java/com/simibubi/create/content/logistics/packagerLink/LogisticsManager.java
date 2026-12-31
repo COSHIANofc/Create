@@ -32,6 +32,8 @@ import com.simibubi.create.foundation.utility.TickBasedCache;
 import net.createmod.catnip.data.Pair;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 
 public class LogisticsManager {
 
@@ -53,11 +55,11 @@ public class LogisticsManager {
 
 	private static InventorySummary createSummaryOfNetwork(UUID freqId) {
 		InventorySummary summaryOfLinks = new InventorySummary();
-		Set<InventoryIdentifier> processedInventories = new HashSet<>();
+		Set<Object> processedInventories = new HashSet<>();
 		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false)) {
 
 			// Skip inventories already presented by other links
-			InventoryIdentifier currentInventoryId = getInventoryIdentifierFromLink(link);
+			Object currentInventoryId = getInventoryKeyFromLink(link);
 			if (currentInventoryId != null && !processedInventories.add(currentInventoryId))
 				continue;
 
@@ -73,9 +75,17 @@ public class LogisticsManager {
 
 	public static int getStockOf(UUID freqId, ItemStack stack, @Nullable IdentifiedInventory ignoredHandler) {
 		int sum = 0;
-		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false))
-			sum += link.getSummary(ignoredHandler)
-					.getCountOf(stack);
+		Map<CompactingDrawerKey, Integer> compacting = new HashMap<>();
+		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false)) {
+			int count = link.getSummary(ignoredHandler).getCountOf(stack);
+			Object key = getInventoryKeyFromLink(link);
+			if (key instanceof CompactingDrawerKey drawer)
+				compacting.merge(drawer, count, Math::max);
+			else
+				sum += count;
+		}
+		for (int count : compacting.values())
+			sum += count;
 		return sum;
 	}
 
@@ -114,12 +124,12 @@ public class LogisticsManager {
 				true);
 
 		// Group links by InventoryIdentifier and randomly select one from each group
-		Map<InventoryIdentifier, List<LogisticallyLinkedBehaviour>> linksByInventory = new HashMap<>();
+		Map<Object, List<LogisticallyLinkedBehaviour>> linksByInventory = new HashMap<>();
 		List<LogisticallyLinkedBehaviour> availableLinks = new ArrayList<>();
 
 		// Group links by their inventory identifier
 		for (LogisticallyLinkedBehaviour link : allAvailableLinks) {
-			InventoryIdentifier inventoryId = getInventoryIdentifierFromLink(link);
+			Object inventoryId = getInventoryKeyFromLink(link);
 			if (inventoryId != null) {
 				linksByInventory.computeIfAbsent(inventoryId, k -> new ArrayList<>()).add(link);
 			} else {
@@ -196,7 +206,7 @@ public class LogisticsManager {
 	}
 
 	@Nullable
-	private static InventoryIdentifier getInventoryIdentifierFromLink(LogisticallyLinkedBehaviour link) {
+	private static Object getInventoryKeyFromLink(LogisticallyLinkedBehaviour link) {
 
 		if (!(link.blockEntity instanceof PackagerLinkBlockEntity plbe)) {
 			return null;
@@ -207,6 +217,9 @@ public class LogisticsManager {
 			return null;
 		}
 
+		CompactingDrawerKey compacting = getCompactingDrawerKey(packager);
+		if (compacting != null)
+			return compacting;
 		IdentifiedInventory identifiedInventory = packager.targetInventory.getIdentifiedInventory();
 		InventoryIdentifier result = identifiedInventory != null ? identifiedInventory.identifier() : null;
 		return result;
@@ -251,15 +264,24 @@ public class LogisticsManager {
 
 	// Storage Drawers creates a different sided wrapper for each face of the same
 	// compacting block. The fallback identifier can therefore differ despite a shared pool.
+	private record CompactingDrawerKey(Level level, BlockPos pos) {}
+
+	@Nullable
+	private static CompactingDrawerKey getCompactingDrawerKey(PackagerBlockEntity packager) {
+		var pos = packager.targetInventory.getTarget().getOpposite().getPos();
+		var level = packager.getLevel();
+		if (level == null || !level.isLoaded(pos))
+			return null;
+		var id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock());
+		if (id.getNamespace().equals("storagedrawers")
+			&& (id.getPath().startsWith("compacting_") || id.getPath().startsWith("framed_compacting_")))
+			return new CompactingDrawerKey(level, pos.immutable());
+		return null;
+	}
+
 	private static boolean targetsSameCompactingDrawer(PackagerBlockEntity a, PackagerBlockEntity b) {
-		var aPos = a.targetInventory.getTarget().getOpposite().getPos();
-		var bPos = b.targetInventory.getTarget().getOpposite().getPos();
-		var level = a.getLevel();
-		if (level == null || level != b.getLevel() || !aPos.equals(bPos) || !level.isLoaded(aPos))
-			return false;
-		var id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(aPos).getBlock());
-		return id.getNamespace().equals("storagedrawers")
-			&& (id.getPath().startsWith("compacting_") || id.getPath().startsWith("framed_compacting_"));
+		CompactingDrawerKey key = getCompactingDrawerKey(a);
+		return key != null && key.equals(getCompactingDrawerKey(b));
 	}
 
 	public static void performPackageRequests(Multimap<PackagerBlockEntity, PackagingRequest> requests) {
