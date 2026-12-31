@@ -1,0 +1,77 @@
+package com.simibubi.create.content.logistics.packager;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
+import net.fabricmc.fabric.api.transfer.v1.storage.StorageView;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
+import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
+
+/** Candidate helper for inventories whose different variants share underlying stock. */
+final class SharedStockScanner {
+	private SharedStockScanner() {}
+
+	record Scan<T>(Map<T, Long> sequential, Map<T, Long> independentlyAvailable) {}
+
+	static <T> Scan<T> scanWithSequential(Storage<T> storage) {
+		Map<T, Long> visible = new LinkedHashMap<>();
+		for (StorageView<T> view : storage.nonEmptyViews())
+			visible.merge(view.getResource(), view.getAmount(), SharedStockScanner::saturatingAdd);
+
+		Map<T, Long> sequential = new LinkedHashMap<>();
+		Map<T, Long> observedDuringScan = new LinkedHashMap<>();
+		try (Transaction transaction = Transaction.openOuter()) {
+			for (StorageView<T> view : storage.nonEmptyViews()) {
+				T item = view.getResource();
+				long amount = view.getAmount();
+				observedDuringScan.merge(item, amount, SharedStockScanner::saturatingAdd);
+				long extracted = view.extract(item, amount, transaction);
+				if (extracted > 0)
+					sequential.merge(item, extracted, SharedStockScanner::saturatingAdd);
+			}
+		}
+
+		// Ordinary independent storage needs only the first simulation. When a display quantity
+		// was consumed by another variant, measure just that variant in a fresh aborted transaction.
+		Map<T, Long> independent = new LinkedHashMap<>(sequential);
+		for (Map.Entry<T, Long> entry : visible.entrySet()) {
+			T resource = entry.getKey();
+			if (entry.getValue() <= observedDuringScan.getOrDefault(resource, 0L))
+				continue;
+			try (Transaction transaction = Transaction.openOuter()) {
+				long independentlyAvailable = extractMatching(storage, resource, entry.getValue(), transaction);
+				if (independentlyAvailable > sequential.getOrDefault(resource, 0L))
+					independent.put(resource, independentlyAvailable);
+			}
+		}
+		return new Scan<>(sequential, independent);
+	}
+
+	/** Replay earlier allocations and check the new amount in the same rolled-back transaction. */
+	static <T> long availableAfter(Storage<T> storage, List<Map.Entry<T, Long>> previous, T resource, long maxAmount) {
+		try (Transaction transaction = Transaction.openOuter()) {
+			for (Map.Entry<T, Long> reservation : previous)
+				if (extractMatching(storage, reservation.getKey(), reservation.getValue(), transaction) != reservation.getValue())
+					return 0;
+			return extractMatching(storage, resource, maxAmount, transaction);
+		}
+	}
+
+	private static <T> long extractMatching(Storage<T> storage, T resource, long max, TransactionContext transaction) {
+		long remaining = max;
+		for (StorageView<T> view : storage.nonEmptyViews()) {
+			if (remaining <= 0)
+				break;
+			if (!resource.equals(view.getResource()))
+				continue;
+			remaining -= view.extract(resource, remaining, transaction);
+		}
+		return max - remaining;
+	}
+
+	private static long saturatingAdd(long left, long right) {
+		return left > Long.MAX_VALUE - right ? Long.MAX_VALUE : left + right;
+	}
+}

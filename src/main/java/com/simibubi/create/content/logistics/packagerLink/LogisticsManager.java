@@ -17,7 +17,7 @@ import javax.annotation.Nullable;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 
 import com.google.common.cache.Cache;
-import com.google.common.collect.HashMultimap;
+import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.Multimap;
 import com.simibubi.create.api.packager.InventoryIdentifier;
 import com.simibubi.create.content.logistics.BigItemStack;
@@ -85,6 +85,8 @@ public class LogisticsManager {
 
 		Multimap<PackagerBlockEntity, PackagingRequest> requests = findPackagersForRequest(freqId, order,
 				ignoredHandler, address);
+		if (requests.isEmpty())
+			return false;
 
 		// Check if packagers have accumulated too many packages already
 		for (PackagerBlockEntity packager : requests.keySet())
@@ -104,7 +106,7 @@ public class LogisticsManager {
 			if (!stack.stack.isEmpty() && stack.count > 0)
 				stacks.add(stack);
 
-		Multimap<PackagerBlockEntity, PackagingRequest> requests = HashMultimap.create();
+		Multimap<PackagerBlockEntity, PackagingRequest> requests = LinkedHashMultimap.create();
 
 		// Packages need to track their index and successors for successful defrag
 		Iterable<LogisticallyLinkedBehaviour> allAvailableLinks = LogisticallyLinkedBehaviour.getAllPresent(freqId,
@@ -147,6 +149,7 @@ public class LogisticsManager {
 			int remainingCount = entry.count;
 			boolean finalEntry = i == stacks.size() - 1;
 			ItemStack requestedItem = entry.stack;
+			boolean reservationConflict = false;
 
 			for (LogisticallyLinkedBehaviour link : availableLinks) {
 				int usedIndex = usedLinks.indexOf(link);
@@ -161,10 +164,15 @@ public class LogisticsManager {
 				if (request == null)
 					continue;
 
-				requests.put(request.getFirst(), request.getSecond());
-
-				int processedCount = request.getSecond()
-						.getCount();
+				PackagerBlockEntity packager = request.getFirst();
+				PackagingRequest proposed = request.getSecond();
+				int processedCount = packager.availableAfterRequests(requests.get(packager), proposed.item(), proposed.getCount());
+				if (processedCount < proposed.getCount())
+					reservationConflict = true;
+				if (processedCount <= 0)
+					continue;
+				proposed.count().setValue(processedCount);
+				requests.put(packager, proposed);
 				if (processedCount > 0 && usedIndex == -1) {
 					context = null;
 					usedLinks.add(link);
@@ -178,6 +186,10 @@ public class LogisticsManager {
 					finalLinkTracker.setTrue();
 				break;
 			}
+			// Counts for convertible variants are individually available, not simultaneously available.
+			// Reject conflicting mixed orders before creating any packages rather than shipping a partial order.
+			if (remainingCount > 0 && reservationConflict)
+				return LinkedHashMultimap.create();
 		}
 		return requests;
 	}

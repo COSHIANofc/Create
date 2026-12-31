@@ -1,8 +1,10 @@
 package com.simibubi.create.content.logistics.packager;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -93,6 +95,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	public String customComputerAddress;
 
 	private InventorySummary availableItems;
+	// Only the sequential summary is persisted and used for arrival promises.
+	private InventorySummary displayAvailableItems;
 	private VersionedInventoryTrackerBehaviour invVersionTracker;
 
 	private AdvancementBehaviour advancements;
@@ -191,35 +195,55 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	}
 
 	public InventorySummary getAvailableItems(boolean scanInputSlots) {
-		if (availableItems != null && invVersionTracker.stillWaiting(targetInventory.getInventory()))
-			return availableItems;
+		if (availableItems != null && displayAvailableItems != null && invVersionTracker.stillWaiting(targetInventory.getInventory()))
+			return scanInputSlots ? availableItems : displayAvailableItems;
 
 		InventorySummary availableItems = new InventorySummary();
 
 		Storage<ItemVariant> targetInv = targetInventory.getInventory();
 		if (targetInv == null || targetInv instanceof PackagerItemHandler) {
 			this.availableItems = availableItems;
+			this.displayAvailableItems = availableItems;
 			return availableItems;
 		}
 
 		if (targetInv instanceof BottomlessItemHandler bih) {
 			availableItems.add(bih.getStackInSlot(0), BigItemStack.INF);
 			this.availableItems = availableItems;
+			this.displayAvailableItems = availableItems;
 			return availableItems;
 		}
 
-		try (Transaction t = Transaction.openOuter()) {
-			for (StorageView<ItemVariant> view : targetInv.nonEmptyViews()) {
-				ItemVariant resource = view.getResource();
-				long amount = scanInputSlots ? view.getAmount() : view.extract(resource, view.getAmount(), t);
-				availableItems.add(resource, amount);
-			}
+		InventorySummary display = new InventorySummary();
+		if (scanInputSlots) {
+			for (StorageView<ItemVariant> view : targetInv.nonEmptyViews())
+				availableItems.add(view.getResource(), view.getAmount());
+			display = availableItems;
+		} else {
+			SharedStockScanner.Scan<ItemVariant> scan = SharedStockScanner.scanWithSequential(targetInv);
+			scan.sequential().forEach(availableItems::add);
+			scan.independentlyAvailable().forEach(display::add);
 		}
 
 		invVersionTracker.awaitNewVersion(targetInventory.getInventory());
 		submitNewArrivals(this.availableItems, availableItems);
 		this.availableItems = availableItems;
-		return availableItems;
+		this.displayAvailableItems = display;
+		return scanInputSlots ? availableItems : display;
+	}
+
+	/** Verify this additional request against earlier allocations to the same packager, without mutation. */
+	public int availableAfterRequests(Collection<PackagingRequest> previous, ItemStack item, int requested) {
+		if (previous.isEmpty())
+			return requested;
+		Storage<ItemVariant> target = targetInventory.getInventory();
+		if (target == null || target instanceof PackagerItemHandler)
+			return 0;
+		if (target instanceof BottomlessItemHandler)
+			return requested;
+		List<Map.Entry<ItemVariant, Long>> reserved = previous.stream()
+			.map(request -> Map.entry(ItemVariant.of(request.item()), (long) request.getCount())).toList();
+		return (int) SharedStockScanner.availableAfter(target, reserved, ItemVariant.of(item), requested);
 	}
 
 	private void submitNewArrivals(InventorySummary before, InventorySummary after) {

@@ -477,6 +477,8 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 				new PackageOrderWithCrafts(new PackageOrder(new ArrayList<>(entry.getValue())), craftingContext.orderedCrafts());
 			Multimap<PackagerBlockEntity, PackagingRequest> request =
 				LogisticsManager.findPackagersForRequest(entry.getKey(), order, null, recipeAddress);
+			if (request.isEmpty())
+				return;
 			requests.add(request);
 		}
 

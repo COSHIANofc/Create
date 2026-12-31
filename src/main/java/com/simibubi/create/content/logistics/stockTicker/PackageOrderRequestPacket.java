@@ -6,6 +6,9 @@ import com.simibubi.create.content.logistics.packagerLink.WiFiEffectPacket;
 import com.simibubi.create.content.logistics.redstoneRequester.RedstoneRequesterBlock;
 import com.simibubi.create.foundation.advancement.AllAdvancements;
 import com.simibubi.create.foundation.networking.BlockEntityConfigurationPacket;
+import com.simibubi.create.foundation.utility.CreateLang;
+
+import net.minecraft.ChatFormatting;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
@@ -56,14 +59,16 @@ public class PackageOrderRequestPacket extends BlockEntityConfigurationPacket<St
 			return;
 		}
 
-		if (!order.isEmpty()) {
-			AllSoundEvents.STOCK_TICKER_REQUEST.playOnServer(be.getLevel(), pos);
-			AllAdvancements.STOCK_TICKER.awardTo(player);
-			WiFiEffectPacket.send(player.level(), pos);
+		if (order.isEmpty())
+			return;
+		if (!be.broadcastPackageRequest(RequestType.PLAYER, order, null, address)) {
+			AllSoundEvents.DENY.playOnServer(be.getLevel(), pos);
+			CreateLang.translate("gui.stock_keeper.request_failed").style(ChatFormatting.RED).sendStatus(player);
+			return;
 		}
-
-		be.broadcastPackageRequest(RequestType.PLAYER, order, null, address);
-		return;
+		AllSoundEvents.STOCK_TICKER_REQUEST.playOnServer(be.getLevel(), pos);
+		AllAdvancements.STOCK_TICKER.awardTo(player);
+		WiFiEffectPacket.send(player.level(), pos);
 	}
 
 }
