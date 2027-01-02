@@ -1012,10 +1012,16 @@ public abstract class Contraption {
 	}
 
 	public void removeBlocksFromWorld(Level world, BlockPos offset) {
+		Set<AABB> capturedGlue = new HashSet<>();
 		glueToRemove.forEach(glue -> {
-			superglue.add(glue.getBoundingBox()
-					.move(Vec3.atLowerCornerOf(offset.offset(anchor))
-							.scale(-1)));
+			AABB box = glue.getBoundingBox();
+			if (!capturedGlue.add(box))
+				return;
+			superglue.add(box.move(Vec3.atLowerCornerOf(offset.offset(anchor)).scale(-1)));
+			// Assembly only discovers one glue entity per connected face.
+			// Remove coincident copies of captured volumes, but keep distinct overlapping volumes.
+			world.getEntitiesOfClass(SuperGlueEntity.class, box, other -> box.equals(other.getBoundingBox()))
+				.forEach(Entity::discard);
 			glue.discard();
 		});
 
@@ -1064,11 +1070,12 @@ public abstract class Contraption {
 		}
 
 		superglue.clear();
+		Set<AABB> minimisedGlueBoxes = new HashSet<>();
 		for (BoundingBox box : minimisedGlue) {
 			if (box == null)
 				continue;
 			AABB bb = new AABB(box.minX(), box.minY(), box.minZ(), box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1);
-			if (bb.getSize() > 1.01)
+			if (bb.getSize() > 1.01 && minimisedGlueBoxes.add(bb))
 				superglue.add(bb);
 		}
 
@@ -1215,11 +1222,15 @@ public abstract class Contraption {
 					Block.UPDATE_MOVE_BY_PISTON | Block.UPDATE_ALL, 512);
 		}
 
-		for (AABB box : superglue) {
-			box = new AABB(transform.apply(new Vec3(box.minX, box.minY, box.minZ)),
+		if (!world.isClientSide) {
+			Set<AABB> restoredGlue = new HashSet<>();
+			for (AABB box : superglue) {
+				AABB transformed = new AABB(transform.apply(new Vec3(box.minX, box.minY, box.minZ)),
 					transform.apply(new Vec3(box.maxX, box.maxY, box.maxZ)));
-			if (!world.isClientSide)
-				world.addFreshEntity(new SuperGlueEntity(world, box));
+				if (restoredGlue.add(transformed) && world.getEntitiesOfClass(SuperGlueEntity.class, transformed,
+						glue -> transformed.equals(glue.getBoundingBox())).isEmpty())
+					world.addFreshEntity(new SuperGlueEntity(world, transformed));
+			}
 		}
 	}
 
