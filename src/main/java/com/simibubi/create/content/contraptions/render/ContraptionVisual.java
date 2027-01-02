@@ -36,6 +36,7 @@ import dev.engine_room.flywheel.lib.task.PlanMap;
 import dev.engine_room.flywheel.lib.task.RunnablePlan;
 import dev.engine_room.flywheel.lib.visual.AbstractEntityVisual;
 import it.unimi.dsi.fastutil.longs.LongArraySet;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -274,7 +275,13 @@ public class ContraptionVisual<E extends AbstractContraptionEntity> extends Abst
 		minSection = SectionPos.asLong(minSectionX, minSectionY, minSectionZ);
 		maxSection = SectionPos.asLong(maxSectionX, maxSectionY, maxSectionZ);
 
-		LongSet longSet = new LongArraySet();
+		// Large carriages may span many light sections. Preserve traversal order
+		// while avoiding quadratic duplicate checks in LongArraySet.
+		long sizeX = (long) maxSectionX - minSectionX + 1;
+		long sizeY = (long) maxSectionY - minSectionY + 1;
+		long sizeZ = (long) maxSectionZ - minSectionZ + 1;
+		boolean large = sizeX > 64 || sizeY > 64 || sizeZ > 64 || sizeX * sizeY * sizeZ > 64;
+		LongSet longSet = large ? new LongLinkedOpenHashSet() : new LongArraySet();
 
 		for (int x = minSectionX; x <= maxSectionX; x++) {
 			for (int y = minSectionY; y <= maxSectionY; y++) {
