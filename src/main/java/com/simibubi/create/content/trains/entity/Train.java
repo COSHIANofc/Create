@@ -48,6 +48,7 @@ import com.simibubi.create.content.trains.station.GlobalStation;
 import com.simibubi.create.content.trains.station.StationBlockEntity;
 import com.simibubi.create.foundation.advancement.AllAdvancements;
 import com.simibubi.create.foundation.utility.CreateLang;
+import com.simibubi.create.foundation.utility.fabric.ListeningStorageView;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 
 import net.createmod.catnip.data.Couple;
@@ -76,7 +77,9 @@ import net.fabricmc.fabric.api.registry.FuelRegistry;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.fabricmc.fabric.api.transfer.v1.storage.SlottedStorage;
 import net.fabricmc.fabric.api.transfer.v1.storage.StorageUtil;
+import net.fabricmc.fabric.api.transfer.v1.storage.StorageView;
 import net.fabricmc.fabric.api.transfer.v1.storage.base.CombinedSlottedStorage;
+import net.fabricmc.fabric.api.transfer.v1.storage.base.SingleSlotStorage;
 import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 
 import io.github.fabricators_of_create.porting_lib.fluids.FluidStack;
@@ -1086,9 +1089,9 @@ public class Train {
 			if (fuelItems == null)
 				continue;
 
-			for (int slotIndex = 0; slotIndex < fuelItems.getSlotCount(); slotIndex++) {
-				var slot = fuelItems.getSlot(slotIndex);
-				ItemVariant held = slot.getResource();
+			// Steam 'n' Rails filters disallowed fuels by wrapping this exact call.
+			for (StorageView<ItemVariant> view : fuelItems.nonEmptyViews()) {
+				ItemVariant held = view.getResource();
 				if (held.isBlank())
 					continue;
 				Integer burnTime = FuelRegistry.INSTANCE.get(held.getItem());
@@ -1096,13 +1099,17 @@ public class Train {
 					continue;
 
 				try (Transaction t = TransferUtil.getTransaction()) {
-					if (slot.extract(held, 1, t) != 1)
+					if (view.extract(held, 1, t) != 1)
 						continue;
 					ItemStack containerItem = held.toStack().getRecipeRemainder();
 					if (!containerItem.isEmpty()) {
 						ItemVariant remainder = ItemVariant.of(containerItem);
 						long count = containerItem.getCount();
-						long inserted = slot.insert(remainder, count, t);
+						// Keep extraction on the listening view; prefer its underlying slot for the remainder.
+						StorageView<ItemVariant> insertionView = view instanceof ListeningStorageView<ItemVariant> listening
+							? listening.wrapped() : view;
+						long inserted = insertionView instanceof SingleSlotStorage<ItemVariant> slot
+							? slot.insert(remainder, count, t) : 0;
 						if (inserted < count)
 							inserted += fuelItems.insert(remainder, count - inserted, t);
 						if (inserted != count)
