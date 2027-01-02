@@ -22,6 +22,8 @@ import net.createmod.catnip.lang.FontHelper;
 import net.createmod.catnip.lang.FontHelper.Palette;
 import net.createmod.catnip.theme.Color;
 import net.createmod.ponder.foundation.ui.PonderTagIndexScreen;
+import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
+
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
@@ -113,21 +115,23 @@ public class CreateMainMenuScreen extends AbstractSimiScreen {
 
 		PoseStack ms = graphics.pose();
 
-		for (int side : Iterate.positiveAndNegative) {
-			ms.pushPose();
-			ms.translate(width / 2, 60, 200);
-			ms.scale(24 * side, 24 * side, 32);
-			ms.translate(-1.75 * ((alpha * alpha) / 2f + .5f), .25f, 0);
-			TransformStack.of(ms)
-				.rotateXDegrees(45);
-			GuiGameElement.of(AllBlocks.LARGE_COGWHEEL.getDefaultState())
-				.rotateBlock(0, Util.getMillis() / 32f * side, 0)
-				.render(graphics);
-			ms.translate(-1, 0, -1);
-			GuiGameElement.of(AllBlocks.COGWHEEL.getDefaultState())
-				.rotateBlock(0, Util.getMillis() / -16f * side + 22.5f, 0)
-				.render(graphics);
-			ms.popPose();
+		if (RendererAccess.INSTANCE.hasRenderer()) {
+			for (int side : Iterate.positiveAndNegative) {
+				ms.pushPose();
+				ms.translate(width / 2, 60, 200);
+				ms.scale(24 * side, 24 * side, 32);
+				ms.translate(-1.75 * ((alpha * alpha) / 2f + .5f), .25f, 0);
+				TransformStack.of(ms)
+					.rotateXDegrees(45);
+				GuiGameElement.of(AllBlocks.LARGE_COGWHEEL.getDefaultState())
+					.rotateBlock(0, Util.getMillis() / 32f * side, 0)
+					.render(graphics);
+				ms.translate(-1, 0, -1);
+				GuiGameElement.of(AllBlocks.COGWHEEL.getDefaultState())
+					.rotateBlock(0, Util.getMillis() / -16f * side + 22.5f, 0)
+					.render(graphics);
+				ms.popPose();
+			}
 		}
 
 		RenderSystem.enableBlend();
