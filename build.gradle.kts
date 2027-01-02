@@ -32,6 +32,10 @@ providers.gradleProperty("forkVersion").orNull?.let { requestedForkVersion ->
 
 group = "com.simibubi.create"
 
+providers.gradleProperty("forkBuildDir").orNull?.let { requestedBuildDir ->
+    layout.buildDirectory.set(file(requestedBuildDir))
+}
+
 val forkFlywheelRepo = providers.gradleProperty("forkFlywheelRepo").orNull
 val forkFlywheelVersion = providers.gradleProperty("forkFlywheelVersion").orNull
 require((forkFlywheelRepo == null) == (forkFlywheelVersion == null)) { "Supply both forkFlywheelRepo and forkFlywheelVersion, or neither." }
@@ -205,6 +209,12 @@ loom {
             vmArg("-XX:+IgnoreUnrecognizedVMOptions")
             property("mixin.debug.export", "true")
         }
+    }
+}
+
+tasks.named<Jar>("jar") {
+    from(rootProject.file("LICENSE.md")) {
+        into("META-INF")
     }
 }
 

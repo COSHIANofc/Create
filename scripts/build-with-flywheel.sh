@@ -34,9 +34,10 @@ printf '%s\n' 'gradle.beforeProject { p -> if (p.path == ":fabric") { p.evaluati
   -Dmaven.repo.local="$maven_dir")
 jar="$maven_dir/dev/coshian/flywheel/flywheel-fabric-1.20.1/$version/flywheel-fabric-1.20.1-$version.jar"
 [[ -s "$jar" ]]
-(cd "$root" && ./gradlew build -PforkFlywheelRepo="$maven_dir" -PforkFlywheelVersion="$version" "$@")
+create_build_dir="$workspace/create-build"
+(cd "$root" && ./gradlew build -PforkFlywheelRepo="$maven_dir" -PforkFlywheelVersion="$version" "$@" -PforkBuildDir="$create_build_dir")
 # Verify the included Flywheel bytes, not merely the dependency declaration.
-python3 - "$root/build/libs" "$jar" <<'PY'
+python3 - "$create_build_dir/libs" "$jar" <<'PY'
 import hashlib, io, json, pathlib, sys, zipfile
 out, jar = map(pathlib.Path,sys.argv[1:]); expected=hashlib.sha256(jar.read_bytes()).hexdigest()
 with zipfile.ZipFile(jar) as source:
