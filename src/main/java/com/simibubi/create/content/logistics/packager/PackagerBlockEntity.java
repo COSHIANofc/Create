@@ -46,6 +46,7 @@ import net.createmod.catnip.math.BlockFace;
 import net.createmod.catnip.nbt.NBTHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -98,6 +99,10 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	// The sequential summary tracks network arrivals; raw input counts track restock arrivals.
 	private InventorySummary displayAvailableItems;
 	private InventorySummary visibleInputItems;
+	// Ephemeral per-resource attribution captured by the existing scan, not persisted.
+	private Map<ItemVariant, Map<Object, Long>> knownFractionalStock = Map.of();
+	// The physical pool and wrapper adapters are pinned to the inspected mod implementations.
+	private static final boolean TRACK_FRACTIONAL_STOCK = ReadOnlyDrawerReplay.isSupported();
 	private VersionedInventoryTrackerBehaviour invVersionTracker;
 
 	private AdvancementBehaviour advancements;
@@ -198,6 +203,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	public InventorySummary getAvailableItems(boolean scanInputSlots) {
 		Storage<ItemVariant> targetInv = targetInventory.getInventoryRefreshingIfInvalidated();
 		if (availableItems != null && displayAvailableItems != null && visibleInputItems != null
+			&& (!TRACK_FRACTIONAL_STOCK || knownFractionalStock != null)
 			&& invVersionTracker.stillWaiting(targetInv))
 			return scanInputSlots ? visibleInputItems : displayAvailableItems;
 
@@ -209,6 +215,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			this.availableItems = sequential;
 			this.displayAvailableItems = display;
 			this.visibleInputItems = visible;
+			this.knownFractionalStock = Map.of();
 			return scanInputSlots ? visible : display;
 		}
 
@@ -217,12 +224,22 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			this.availableItems = sequential;
 			this.displayAvailableItems = sequential;
 			this.visibleInputItems = sequential;
+			this.knownFractionalStock = Map.of();
 			return sequential;
 		}
 
 		// Capture all three modes from the same version. A raw input-slot request must
 		// never replace the extractable stock summary used to allocate packages.
-		SharedStockScanner.Scan<ItemVariant> scan = SharedStockScanner.scanWithSequential(targetInv);
+		SharedStockScanner.Scan<ItemVariant> scan;
+		if (shouldTrackFractionalStock()) {
+			SharedStockScanner.DetailedScan<ItemVariant, Object> detailed =
+				SharedStockScanner.scanWithDetails(targetInv, FractionalDrawerIdentity::identify);
+			scan = detailed.summary();
+			knownFractionalStock = detailed.knownByResource();
+		} else {
+			scan = SharedStockScanner.scanWithSequential(targetInv);
+			knownFractionalStock = Map.of();
+		}
 		scan.sequential().forEach(sequential::add);
 		scan.independentlyAvailable().forEach(display::add);
 		scan.visible().forEach(visible::add);
@@ -237,8 +254,48 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		return scanInputSlots ? visible : display;
 	}
 
+	public static boolean isTrackingFractionalStock() {
+		return TRACK_FRACTIONAL_STOCK;
+	}
+
+	private boolean shouldTrackFractionalStock() {
+		if (!TRACK_FRACTIONAL_STOCK || level == null)
+			return false;
+		BlockPos pos = targetInventory.getTarget().getOpposite().getPos();
+		if (!level.isLoaded(pos))
+			return false;
+		String namespace = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).getNamespace();
+		return namespace.equals("storagedrawers") || namespace.equals("toms_storage");
+	}
+
+	/** Call only after getAvailableItems; the map is an ephemeral scan result. */
+	public Map<Object, Long> getKnownFractionalStock(ItemStack resource) {
+		return knownFractionalStock == null ? Map.of()
+			: java.util.Collections.unmodifiableMap(knownFractionalStock.getOrDefault(ItemVariant.of(resource), Map.of()));
+	}
+
+	/** Exact-version drawer identity only; do not guess the leaves of other destination types. */
+	public static Set<Object> excludedFractionalPools(@Nullable IdentifiedInventory ignored) {
+		if (!TRACK_FRACTIONAL_STOCK || ignored == null || !FractionalDrawerIdentity.isDirectDrawerStorage(ignored.handler()))
+			return Set.of();
+		return PoolExclusion.keys(ignored.handler(), view -> (Object) FractionalDrawerIdentity.identify(view));
+	}
+
+	public PoolExclusion.Stock stockExcluding(ItemStack item, int total, Set<Object> excluded) {
+		return PoolExclusion.subtract(total, getKnownFractionalStock(item), excluded);
+	}
+
+	public static Storage<ItemVariant> scopedReservationProvider(Storage<ItemVariant> provider, Set<Object> excluded) {
+		return PoolExclusion.forReservation(provider, excluded, FractionalDrawerIdentity::identify);
+	}
+
 	/** Verify this additional request against earlier allocations to the same packager, without mutation. */
 	public int availableAfterRequests(Collection<PackagingRequest> previous, ItemStack item, int requested) {
+		return availableAfterRequests(previous, item, requested, Set.of());
+	}
+
+	public int availableAfterRequests(Collection<PackagingRequest> previous, ItemStack item, int requested,
+		Set<Object> excluded) {
 		if (previous.isEmpty())
 			return requested;
 		Storage<ItemVariant> target = targetInventory.getInventoryRefreshingIfInvalidated();
@@ -248,7 +305,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			return requested;
 		List<Map.Entry<ItemVariant, Long>> reserved = previous.stream()
 			.map(request -> Map.entry(ItemVariant.of(request.item()), (long) request.getCount())).toList();
-		return (int) SharedStockScanner.availableAfter(target, reserved, ItemVariant.of(item), requested);
+		return (int) SharedStockScanner.availableAfter(scopedReservationProvider(target, excluded), reserved,
+			ItemVariant.of(item), requested);
 	}
 
 	private void submitNewArrivals(InventorySummary before, InventorySummary after,
@@ -466,7 +524,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			while (continuePacking) {
 				continuePacking = false;
 
-				for (StorageView<ItemVariant> view : targetInv.nonEmptyViews()) {
+				Set<Object> excluded = requestQueue && nextRequest != null ? nextRequest.excludedFractionalPools() : Set.of();
+				for (StorageView<ItemVariant> view : PoolExclusion.eligibleViews(targetInv, excluded, FractionalDrawerIdentity::identify)) {
 					try (Transaction t = Transaction.openOuter()) {
 						ItemVariant resource = view.getResource();
 						boolean bulky = !resource.getItem().canFitInsideContainerItems();
@@ -626,6 +685,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			availableItems = InventorySummary.read(compound.getCompound("LastSummary"));
 		visibleInputItems = compound.contains("LastInputSummary")
 			? InventorySummary.read(compound.getCompound("LastInputSummary")) : null;
+		knownFractionalStock = null;
 	}
 
 	@Override

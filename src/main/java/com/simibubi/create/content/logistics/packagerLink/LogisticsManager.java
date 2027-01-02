@@ -21,10 +21,16 @@ import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.Multimap;
 import com.simibubi.create.api.packager.InventoryIdentifier;
 import com.simibubi.create.content.logistics.BigItemStack;
+import com.simibubi.create.content.logistics.crate.BottomlessItemHandler;
 import com.simibubi.create.content.logistics.packager.AllInventoryIdentifiers;
 import com.simibubi.create.content.logistics.packager.IdentifiedInventory;
+import com.simibubi.create.content.logistics.packager.FractionalStockAccumulator;
 import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.packager.PackagerBlockEntity;
+import com.simibubi.create.content.logistics.packager.PoolExclusion;
+import com.simibubi.create.content.logistics.packager.PackagerItemHandler;
+import com.simibubi.create.content.logistics.packager.RequestReplayValidator;
+import com.simibubi.create.content.logistics.packager.ReadOnlyDrawerReplay;
 import com.simibubi.create.content.logistics.packager.PackagingRequest;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedBehaviour.RequestType;
 import com.simibubi.create.content.logistics.stockTicker.PackageOrderWithCrafts;
@@ -33,6 +39,9 @@ import com.simibubi.create.foundation.utility.TickBasedCache;
 import net.createmod.catnip.data.Pair;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
 import net.minecraft.world.level.Level;
 
 public class LogisticsManager {
@@ -56,6 +65,8 @@ public class LogisticsManager {
 	private static InventorySummary createSummaryOfNetwork(UUID freqId) {
 		InventorySummary summaryOfLinks = new InventorySummary();
 		Set<Object> processedInventories = new HashSet<>();
+		boolean trackUnion = hasTomEndpoint(freqId);
+		FractionalStockAccumulator<ItemVariant> accumulator = trackUnion ? new FractionalStockAccumulator<>() : null;
 		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false)) {
 
 			// Skip inventories already presented by other links
@@ -67,13 +78,28 @@ public class LogisticsManager {
 			if (summary != InventorySummary.EMPTY) {
 				summaryOfLinks.contributingLinks++;
 				summaryOfLinks.add(summary);
+				if (accumulator != null) {
+					PackagerBlockEntity packager = link.blockEntity instanceof PackagerLinkBlockEntity plbe ? plbe.getPackager() : null;
+					for (BigItemStack entry : summary.getStacks())
+						accumulator.add(ItemVariant.of(entry.stack), entry.count,
+							packager == null ? Map.of() : packager.getKnownFractionalStock(entry.stack));
+				}
 			}
 		}
 
-		return summaryOfLinks;
+		if (accumulator == null)
+			return summaryOfLinks;
+		InventorySummary adjusted = new InventorySummary();
+		for (BigItemStack entry : summaryOfLinks.getStacks())
+			adjusted.add(entry.stack, (int) Math.min(entry.count, accumulator.getCount(ItemVariant.of(entry.stack))));
+		adjusted.contributingLinks = summaryOfLinks.contributingLinks;
+		return adjusted;
 	}
 
 	public static int getStockOf(UUID freqId, ItemStack stack, @Nullable IdentifiedInventory ignoredHandler) {
+		Set<Object> excluded = PackagerBlockEntity.excludedFractionalPools(ignoredHandler);
+		if ((ignoredHandler == null || !excluded.isEmpty()) && hasTomEndpoint(freqId))
+			return getAttributedStockOf(freqId, stack, ignoredHandler, excluded);
 		int sum = 0;
 		Map<CompactingDrawerKey, Integer> compacting = new HashMap<>();
 		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false)) {
@@ -87,6 +113,48 @@ public class LogisticsManager {
 		for (int count : compacting.values())
 			sum += count;
 		return sum;
+	}
+
+	private record AttributedCount(int count, Map<Object, Long> known) {}
+
+	/** Keep the previous direct-drawer max grouping, then merge known fractional leaf pools across proxy routes. */
+	private static int getAttributedStockOf(UUID freqId, ItemStack stack, @Nullable IdentifiedInventory ignoredHandler,
+		Set<Object> excluded) {
+		FractionalStockAccumulator<ItemVariant> accumulator = new FractionalStockAccumulator<>();
+		Map<CompactingDrawerKey, AttributedCount> directGroups = new HashMap<>();
+		ItemVariant resource = ItemVariant.of(stack);
+		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false)) {
+			int count = link.getSummary(ignoredHandler).getCountOf(stack);
+			if (count <= 0)
+				continue;
+			PackagerBlockEntity packager = link.blockEntity instanceof PackagerLinkBlockEntity plbe ? plbe.getPackager() : null;
+			PoolExclusion.Stock stock = packager == null ? new PoolExclusion.Stock(count, Map.of())
+				: packager.stockExcluding(stack, count, excluded);
+			count = (int) stock.count();
+			if (count <= 0)
+				continue;
+			Map<Object, Long> known = stock.known();
+			Object key = getInventoryKeyFromLink(link);
+			if (key instanceof CompactingDrawerKey drawer) {
+				AttributedCount candidate = new AttributedCount(count, known);
+				directGroups.merge(drawer, candidate, (a, b) -> a.count() > b.count()
+					|| (a.count() == b.count() && !a.known().isEmpty()) ? a : b);
+			} else {
+				accumulator.add(resource, count, known);
+			}
+		}
+		for (AttributedCount direct : directGroups.values())
+			accumulator.add(resource, direct.count(), direct.known());
+		return (int) Math.min(BigItemStack.INF, accumulator.getCount(resource));
+	}
+
+	private static boolean hasTomEndpoint(UUID freqId) {
+		if (!PackagerBlockEntity.isTrackingFractionalStock())
+			return false;
+		for (LogisticallyLinkedBehaviour link : LogisticallyLinkedBehaviour.getAllPresent(freqId, false))
+			if (link.blockEntity instanceof PackagerLinkBlockEntity plbe && isTomEndpoint(plbe.getPackager()))
+				return true;
+		return false;
 	}
 
 	public static boolean broadcastPackageRequest(UUID freqId, RequestType type, PackageOrderWithCrafts order,
@@ -111,6 +179,9 @@ public class LogisticsManager {
 
 	public static Multimap<PackagerBlockEntity, PackagingRequest> findPackagersForRequest(UUID freqId,
 			PackageOrderWithCrafts order, @Nullable IdentifiedInventory ignoredHandler, String address) {
+		Set<Object> excluded = PackagerBlockEntity.excludedFractionalPools(ignoredHandler);
+		if (!excluded.isEmpty() && !hasTomEndpoint(freqId))
+			excluded = Set.of();
 		List<BigItemStack> stacks = new ArrayList<>();
 
 		for (BigItemStack stack : order.stacks())
@@ -176,8 +247,17 @@ public class LogisticsManager {
 					continue;
 
 				PackagerBlockEntity packager = request.getFirst();
-				PackagingRequest proposed = request.getSecond();
-				int processedCount = packager.availableAfterRequests(requests.get(packager), proposed.item(), proposed.getCount());
+				PackagingRequest proposed = request.getSecond().excludingFractionalPools(excluded);
+				int available = proposed.getCount();
+				if (!excluded.isEmpty()) {
+					int total = packager.getAvailableItems().getCountOf(proposed.item());
+					available = (int) Math.min(available, packager.stockExcluding(proposed.item(), total, excluded).count());
+				}
+				if (available <= 0) {
+					reservationConflict = true;
+					continue;
+				}
+				int processedCount = packager.availableAfterRequests(requests.get(packager), proposed.item(), available, excluded);
 				if (processedCount < proposed.getCount())
 					reservationConflict = true;
 				if (processedCount <= 0)
@@ -199,9 +279,11 @@ public class LogisticsManager {
 			}
 			// Counts for convertible variants are individually available, not simultaneously available.
 			// Reject conflicting mixed orders before creating any packages rather than shipping a partial order.
-			if (remainingCount > 0 && reservationConflict)
+			if (remainingCount > 0 && (reservationConflict || !excluded.isEmpty()))
 				return LinkedHashMultimap.create();
 		}
+		if (requiresProxyReplay(List.of(requests)) && !canReplayInDispatchOrder(List.of(requests)))
+			return LinkedHashMultimap.create();
 		return requests;
 	}
 
@@ -231,6 +313,8 @@ public class LogisticsManager {
 	 * reservation tests alone are insufficient.
 	 */
 	public static boolean canFulfillCombinedRequests(List<Multimap<PackagerBlockEntity, PackagingRequest>> groups) {
+		if (requiresProxyReplay(groups))
+			return canReplayInDispatchOrder(groups);
 		if (groups.size() < 2)
 			return true;
 		record Allocation(PackagerBlockEntity packager, IdentifiedInventory inventory, PackagingRequest request) {}
@@ -260,6 +344,58 @@ public class LogisticsManager {
 			}
 		}
 		return true;
+	}
+
+	/** Scope the extra check to plans containing at least two packagers and a loaded Tom's Storage endpoint. */
+	private static boolean requiresProxyReplay(List<Multimap<PackagerBlockEntity, PackagingRequest>> groups) {
+		if (!PackagerBlockEntity.isTrackingFractionalStock())
+			return false;
+		Set<PackagerBlockEntity> packagers = new HashSet<>();
+		boolean hasTomEndpoint = false;
+		for (Multimap<PackagerBlockEntity, PackagingRequest> group : groups) {
+			for (PackagerBlockEntity packager : group.keySet()) {
+				if (!packagers.add(packager))
+					continue;
+				hasTomEndpoint |= isTomEndpoint(packager);
+			}
+		}
+		return hasTomEndpoint && packagers.size() > 1;
+	}
+
+	private static boolean isTomEndpoint(@Nullable PackagerBlockEntity packager) {
+		if (packager == null || packager.getLevel() == null)
+			return false;
+		Level level = packager.getLevel();
+		BlockPos pos = packager.targetInventory.getTarget().getOpposite().getPos();
+		return level.isLoaded(pos) && BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock())
+			.getNamespace().equals("toms_storage");
+	}
+
+	/** Resolve all providers outside the transaction; use the exact group/packager order used for dispatch. */
+	private static boolean canReplayInDispatchOrder(List<Multimap<PackagerBlockEntity, PackagingRequest>> groups) {
+		List<RequestReplayValidator.Reservation<ItemVariant>> reservations = new ArrayList<>();
+		for (Multimap<PackagerBlockEntity, PackagingRequest> group : groups) {
+			for (Entry<PackagerBlockEntity, Collection<PackagingRequest>> entry : group.asMap().entrySet()) {
+				Storage<ItemVariant> provider = entry.getKey().targetInventory.getInventoryRefreshingIfInvalidated();
+				if (provider == null || provider instanceof PackagerItemHandler)
+					return false;
+				for (PackagingRequest request : entry.getValue()) {
+					if (request.getCount() <= 0 || request.item().isEmpty())
+						return false;
+					ItemVariant resource = ItemVariant.of(request.item());
+					// The bottomless handler intentionally only supplies one stack per extraction.
+					if (provider instanceof BottomlessItemHandler bottomless) {
+						if (bottomless.isResourceBlank() || !resource.equals(bottomless.getResource()))
+							return false;
+						continue;
+					}
+					reservations.add(new RequestReplayValidator.Reservation<>(
+						PackagerBlockEntity.scopedReservationProvider(provider, request.excludedFractionalPools()),
+						resource, request.getCount()));
+				}
+			}
+		}
+		return ReadOnlyDrawerReplay.validateOrReplay(reservations);
 	}
 
 	// Storage Drawers creates a different sided wrapper for each face of the same
