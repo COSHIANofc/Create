@@ -78,6 +78,7 @@
     "client.MapRendererMapInstanceMixin",
     "client.PlayerRendererMixin",
     "client.PonderScreenOpenerMixin",
+    "compat.flywheel.FlywheelGlCompatMixin",
     "compat.journeymap.JourneyFullscreenMapMixin",
     "compat.xaeros.XaeroFullscreenMapAccessor",
     "compat.xaeros.XaeroFullscreenMapMixin",
