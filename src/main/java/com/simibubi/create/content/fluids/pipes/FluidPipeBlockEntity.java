@@ -78,7 +78,7 @@ public class FluidPipeBlockEntity extends SmartBlockEntity implements Transforma
 				if (!FluidPipeBlock.isPipe(otherState) && !(otherState.getBlock() instanceof EncasedPipeBlock)
 					&& !(otherState.getBlock() instanceof GlassFluidPipeBlock)) {
 					FluidTransportBehaviour pipeBehaviour =
-						BlockEntityBehaviour.get(world, offsetPos, FluidTransportBehaviour.TYPE);
+						FluidPropagator.getRenderBehaviour(world, offsetPos, FluidTransportBehaviour.TYPE);
 					if (pipeBehaviour != null && pipeBehaviour.canHaveFlowToward(otherState, direction.getOpposite()))
 						return AttachmentTypes.DETAILED_CONNECTION;
 				}

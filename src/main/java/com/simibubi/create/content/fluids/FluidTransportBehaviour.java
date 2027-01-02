@@ -251,7 +251,7 @@ public abstract class FluidTransportBehaviour extends BlockEntityBehaviour {
 			&& facingState.getValue(EncasedPipeBlock.FACING_TO_PROPERTY_MAP.get(direction.getOpposite())))
 			return AttachmentTypes.RIM;
 
-		if (FluidPropagator.hasFluidCapability(world, offsetPos, direction.getOpposite())
+		if (FluidPropagator.hasRenderFluidCapability(world, offsetPos, facingState, direction.getOpposite())
 			&& !AllBlocks.HOSE_PULLEY.has(facingState))
 			return AttachmentTypes.DRAIN;
 

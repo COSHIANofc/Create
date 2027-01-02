@@ -181,13 +181,22 @@ public class FluidPipeBlock extends PipeBlock implements SimpleWaterloggedBlock,
 
 	public static boolean canConnectTo(BlockAndTintGetter world, BlockPos neighbourPos, BlockState neighbour,
 		Direction direction) {
-		if (FluidPropagator.hasFluidCapability(world, neighbourPos, direction.getOpposite()))
+		return canConnectTo(world, neighbourPos, neighbour, direction, false);
+	}
+
+	private static boolean canConnectTo(BlockAndTintGetter world, BlockPos neighbourPos, BlockState neighbour,
+		Direction direction, boolean renderOnly) {
+		if (renderOnly ? FluidPropagator.hasRenderFluidCapability(world, neighbourPos, neighbour, direction.getOpposite())
+			: FluidPropagator.hasFluidCapability(world, neighbourPos, direction.getOpposite()))
 			return true;
 		if (VanillaFluidTargets.canProvideFluidWithoutCapability(neighbour))
 			return true;
-		FluidTransportBehaviour transport = BlockEntityBehaviour.get(world, neighbourPos, FluidTransportBehaviour.TYPE);
-		BracketedBlockEntityBehaviour bracket =
-			BlockEntityBehaviour.get(world, neighbourPos, BracketedBlockEntityBehaviour.TYPE);
+		FluidTransportBehaviour transport = renderOnly
+			? FluidPropagator.getRenderBehaviour(world, neighbourPos, FluidTransportBehaviour.TYPE)
+			: BlockEntityBehaviour.get(world, neighbourPos, FluidTransportBehaviour.TYPE);
+		BracketedBlockEntityBehaviour bracket = renderOnly
+			? FluidPropagator.getRenderBehaviour(world, neighbourPos, BracketedBlockEntityBehaviour.TYPE)
+			: BlockEntityBehaviour.get(world, neighbourPos, BracketedBlockEntityBehaviour.TYPE);
 		if (isPipe(neighbour))
 			return bracket == null || !bracket.isBracketPresent()
 				|| FluidPropagator.getStraightPipeAxis(neighbour) == direction.getAxis();
@@ -203,7 +212,7 @@ public class FluidPipeBlock extends PipeBlock implements SimpleWaterloggedBlock,
 			return true;
 		if (!isPipe(facingState))
 			return true;
-		if (!canConnectTo(world, offsetPos, facingState, direction))
+		if (!canConnectTo(world, offsetPos, facingState, direction, true))
 			return true;
 		return false;
 	}

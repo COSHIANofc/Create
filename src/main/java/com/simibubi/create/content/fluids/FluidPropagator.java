@@ -17,6 +17,7 @@ import com.simibubi.create.content.fluids.pump.PumpBlock;
 import com.simibubi.create.content.fluids.pump.PumpBlockEntity;
 import com.simibubi.create.foundation.advancement.AllAdvancements;
 import com.simibubi.create.foundation.advancement.CreateAdvancement;
+import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.utility.BlockHelper;
 import com.simibubi.create.infrastructure.config.AllConfigs;
@@ -27,6 +28,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.Direction.AxisDirection;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
@@ -35,6 +37,7 @@ import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage;
 
@@ -200,6 +203,36 @@ public class FluidPropagator {
 
 	public static boolean hasFluidCapability(BlockGetter world, BlockPos pos, Direction side) {
 		return world instanceof Level level && FluidStorage.SIDED.find(level, pos, side) != null;
+	}
+
+	/** Render snapshot lookups must never create a pending block entity or register a ticker. */
+	public static boolean hasRenderFluidCapability(BlockGetter world, BlockPos pos, BlockState state, Direction side) {
+		if (!(world instanceof Level level))
+			return false;
+		BlockEntity existing = state.hasBlockEntity() ? getExistingRenderBlockEntity(level, pos) : null;
+		// Fabric's lookup calls Level.getBlockEntity when the supplied entity is null and the state
+		// has a block entity. Fall back to the rim until an existing entity is available.
+		if (state.hasBlockEntity() && (existing == null || existing.getBlockState().getBlock() != state.getBlock()))
+			return false;
+		return FluidStorage.SIDED.find(level, pos, state, existing, side) != null;
+	}
+
+	@Nullable
+	private static BlockEntity getExistingRenderBlockEntity(Level level, BlockPos pos) {
+		LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+			SectionPos.blockToSectionCoord(pos.getZ()));
+		if (chunk == null)
+			return null;
+		BlockEntity existing = chunk.getBlockEntities().get(pos);
+		return existing == null || existing.isRemoved() ? null : existing;
+	}
+
+	@Nullable
+	public static <T extends BlockEntityBehaviour> T getRenderBehaviour(BlockGetter world, BlockPos pos,
+		BehaviourType<T> type) {
+		if (world instanceof Level level)
+			return BlockEntityBehaviour.get(getExistingRenderBlockEntity(level, pos), type);
+		return BlockEntityBehaviour.get(world, pos, type);
 	}
 
 	@Nullable
