@@ -56,7 +56,7 @@ public class StockKeeperTransferHandler implements EmiRecipeHandler<StockKeeperR
 			return false;
 		CraftingRecipe resolved = resolve(recipe);
 		return resolved != null && context.getScreen() instanceof StockKeeperRequestScreen screen
-			&& screen.canOrderRecipe(resolved);
+			&& screen.canOrderRecipe(resolved, context.getAmount());
 	}
 
 	@Override

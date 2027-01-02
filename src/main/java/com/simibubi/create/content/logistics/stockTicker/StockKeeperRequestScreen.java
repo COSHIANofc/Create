@@ -900,7 +900,12 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 
 	@Nullable
 	private BigItemStack getOrderForItem(ItemStack stack) {
-		for (BigItemStack entry : itemsToOrder)
+		return getOrderForItem(itemsToOrder, stack);
+	}
+
+	@Nullable
+	private static BigItemStack getOrderForItem(List<BigItemStack> items, ItemStack stack) {
+		for (BigItemStack entry : items)
 			if (ItemHandlerHelper.canItemStacksStack(stack, entry.stack))
 				return entry;
 		return null;
@@ -1482,54 +1487,88 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 		}
 	}
 
-	/** Validate a recipe-viewer order against the same stock and slot limits as manual orders. */
+	/** Preview and transfer use the same allocation, without changing an existing order. */
 	public boolean canOrderRecipe(CraftingRecipe recipe) {
-		if (isSchematicListMode() || blockEntity == null || blockEntity.getLevel() == null
+		return canOrderRecipe(recipe, 1);
+	}
+
+	public boolean canOrderRecipe(CraftingRecipe recipe, int batches) {
+		return planRecipeOrder(recipe, batches) != null;
+	}
+
+	public boolean orderRecipe(CraftingRecipe recipe, int batches) {
+		RecipeOrderPlan plan = planRecipeOrder(recipe, batches);
+		if (plan == null)
+			return false;
+
+		// Keep existing wrappers and append new item types only after the plan is valid.
+		int oldSize = itemsToOrder.size();
+		for (int i = 0; i < oldSize; i++)
+			itemsToOrder.get(i).count = plan.items().get(i).count;
+		itemsToOrder.addAll(plan.items().subList(oldSize, plan.items().size()));
+		recipesToOrder.add(plan.recipe());
+		canRequestCraftingPackage = plan.craftingPackage();
+		searchBox.setValue("");
+		refreshSearchNextTick = true;
+		return true;
+	}
+
+	private record RecipeOrderPlan(List<BigItemStack> items, CraftableBigItemStack recipe,
+		boolean craftingPackage) {}
+
+	@Nullable
+	private RecipeOrderPlan planRecipeOrder(CraftingRecipe recipe, int batches) {
+		if (batches <= 0 || isSchematicListMode() || blockEntity == null || blockEntity.getLevel() == null
 			|| searchBox == null || recipe.isSpecial() || recipe.getIngredients().size() > 9
 			|| recipe.getIngredients().stream().allMatch(Ingredient::isEmpty)
 			|| recipesToOrder.stream().anyMatch(order -> order.recipe.getId().equals(recipe.getId())))
-			return false;
+			return null;
 
 		ItemStack result = recipe.getResultItem(blockEntity.getLevel().registryAccess());
 		InventorySummary summary = blockEntity.getLastClientsideStockSnapshotAsSummary();
 		if (result.isEmpty() || summary == null || itemsToOrder.size() >= 9)
-			return false;
+			return null;
 
 		CraftableBigItemStack candidate = new CraftableBigItemStack(result, recipe);
-		// A single craft needs at most one item per nonempty ingredient slot. Avoid scanning
-		// unnecessarily large stock counts when EMI repeatedly checks the fill button.
-		int limit = recipe.getIngredients().size();
-		return maxCraftable(candidate, summary, stack -> boundedStockModifier(summary, stack, limit),
-			9 - itemsToOrder.size()).getFirst() >= result.getCount();
-	}
+		int outputCount = result.getCount();
+		int requested = (int) Math.min(result.getMaxStackSize(), (long) outputCount * batches);
+		int rounded = Mth.ceil(requested / (float) outputCount) * outputCount;
+		int perItemLimit = rounded / outputCount * recipe.getIngredients().size();
+		Pair<Integer, List<List<BigItemStack>>> allocation = maxCraftable(candidate, summary,
+			stack -> boundedStockModifier(summary, stack, perItemLimit), 9 - itemsToOrder.size());
+		candidate.count = Math.min(rounded, allocation.getFirst());
+		if (candidate.count <= 0)
+			return null;
 
-	public boolean orderRecipe(CraftingRecipe recipe, int batches) {
-		if (batches <= 0 || !canOrderRecipe(recipe))
-			return false;
-		ItemStack result = recipe.getResultItem(blockEntity.getLevel().registryAccess());
-		List<BigItemStack> previousItems = new ArrayList<>(itemsToOrder);
-		List<Integer> previousItemCounts = previousItems.stream().map(entry -> entry.count).toList();
-		List<Integer> previousRecipeCounts = recipesToOrder.stream().map(entry -> entry.count).toList();
-		boolean previousCraftingPackage = canRequestCraftingPackage;
-		CraftableBigItemStack order = new CraftableBigItemStack(result, recipe);
-		order.count = 0;
-		recipesToOrder.add(order);
-		int requested = (int) Math.min(result.getMaxStackSize(), (long) result.getCount() * batches);
-		requestCraftable(order, requested, true);
-		if (order.count <= 0) {
-			recipesToOrder.remove(order);
-			itemsToOrder.clear();
-			itemsToOrder.addAll(previousItems);
-			for (int i = 0; i < previousItems.size(); i++)
-				previousItems.get(i).count = previousItemCounts.get(i);
-			for (int i = 0; i < recipesToOrder.size(); i++)
-				recipesToOrder.get(i).count = previousRecipeCounts.get(i);
-			canRequestCraftingPackage = previousCraftingPackage;
-			return false;
+		List<BigItemStack> proposedItems = BigItemStack.duplicateWrappers(itemsToOrder);
+		for (List<BigItemStack> ingredient : allocation.getSecond()) {
+			int remaining = candidate.count / outputCount;
+			for (BigItemStack entry : ingredient) {
+				if (remaining <= 0)
+					break;
+				int toTransfer = Math.min(remaining, entry.count);
+				BigItemStack order = getOrderForItem(proposedItems, entry.stack);
+				if (order == null)
+					proposedItems.add(order = new BigItemStack(entry.stack.copyWithCount(1), 0));
+				order.count += toTransfer;
+				remaining -= toTransfer;
+			}
 		}
-		searchBox.setValue("");
-		refreshSearchNextTick = true;
-		return true;
+
+		List<CraftableBigItemStack> proposedRecipes = new ArrayList<>();
+		for (CraftableBigItemStack existing : recipesToOrder) {
+			CraftableBigItemStack copy = new CraftableBigItemStack(existing.stack, existing.recipe);
+			copy.count = existing.count;
+			proposedRecipes.add(copy);
+		}
+		proposedRecipes.add(candidate);
+		boolean craftingPackage = recalculateCraftableAmounts(proposedItems, proposedRecipes);
+		for (int i = 0; i < recipesToOrder.size(); i++)
+			if (recipesToOrder.get(i).count != proposedRecipes.get(i).count)
+				return null;
+		if (candidate.count <= 0)
+			return null;
+		return new RecipeOrderPlan(proposedItems, candidate, craftingPackage);
 	}
 
 	private int boundedStockModifier(InventorySummary summary, ItemStack stack, int limit) {
@@ -1540,10 +1579,6 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 	}
 
 	public void requestCraftable(CraftableBigItemStack cbis, int requestedDifference) {
-		requestCraftable(cbis, requestedDifference, false);
-	}
-
-	private void requestCraftable(CraftableBigItemStack cbis, int requestedDifference, boolean bounded) {
 		boolean takeOrdersAway = requestedDifference < 0;
 		if (takeOrdersAway)
 			requestedDifference = Math.max(-cbis.count, requestedDifference);
@@ -1555,13 +1590,6 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 			BigItemStack ordered = getOrderForItem(stack);
 			return ordered == null ? 0 : -ordered.count;
 		};
-
-		if (bounded && !takeOrdersAway) {
-			InventorySummary currentStock = availableItems;
-			int outputCount = cbis.getOutputCount(blockEntity.getLevel());
-			int perItemLimit = Mth.ceil(requestedDifference / (float) outputCount) * cbis.getIngredients().size();
-			countModifier = stack -> boundedStockModifier(currentStock, stack, perItemLimit);
-		}
 
 		if (takeOrdersAway) {
 			availableItems = new InventorySummary();
@@ -1611,18 +1639,24 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 	}
 
 	private void updateCraftableAmounts() {
+		canRequestCraftingPackage = recalculateCraftableAmounts(itemsToOrder, recipesToOrder);
+	}
+
+	private boolean recalculateCraftableAmounts(List<BigItemStack> items, List<CraftableBigItemStack> recipes) {
 		InventorySummary usedItems = new InventorySummary();
 		InventorySummary availableItems = new InventorySummary();
 
-		for (BigItemStack ordered : itemsToOrder)
+		for (BigItemStack ordered : items)
 			availableItems.add(ordered.stack, ordered.count);
 
-		for (CraftableBigItemStack cbis : recipesToOrder) {
+		for (CraftableBigItemStack cbis : recipes) {
+			int outputCount = cbis.getOutputCount(blockEntity.getLevel());
+			// Only the first requested number of allocation rounds can contribute to this recipe.
+			int roundLimit = (int) ((Math.max(0L, cbis.count) + outputCount - 1) / outputCount);
 			Pair<Integer, List<List<BigItemStack>>> craftingResult =
-				maxCraftable(cbis, availableItems, stack -> -usedItems.getCountOf(stack), -1);
+				maxCraftable(cbis, availableItems, stack -> -usedItems.getCountOf(stack), -1, roundLimit);
 			int maxCraftable = craftingResult.getFirst();
 			List<List<BigItemStack>> validEntriesByIngredient = craftingResult.getSecond();
-			int outputCount = cbis.getOutputCount(blockEntity.getLevel());
 
 			// Only tweak amounts downward
 			cbis.count = Math.min(cbis.count, maxCraftable);
@@ -1639,15 +1673,19 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 			}
 		}
 
-		canRequestCraftingPackage = false;
-		for (BigItemStack ordered : itemsToOrder)
+		for (BigItemStack ordered : items)
 			if (usedItems.getCountOf(ordered.stack) != ordered.count)
-				return;
-		canRequestCraftingPackage = true;
+				return false;
+		return true;
 	}
 
 	private Pair<Integer, List<List<BigItemStack>>> maxCraftable(CraftableBigItemStack cbis, InventorySummary summary,
 																 Function<ItemStack, Integer> countModifier, int newTypeLimit) {
+		return maxCraftable(cbis, summary, countModifier, newTypeLimit, Integer.MAX_VALUE);
+	}
+
+	private Pair<Integer, List<List<BigItemStack>>> maxCraftable(CraftableBigItemStack cbis, InventorySummary summary,
+		Function<ItemStack, Integer> countModifier, int newTypeLimit, int roundLimit) {
 		List<Ingredient> ingredients = cbis.getIngredients();
 		List<List<BigItemStack>> validEntriesByIngredient = new ArrayList<>();
 		List<BigItemStack> alreadyCreated = new ArrayList<>();
@@ -1696,7 +1734,7 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 		}
 
 		// Ingredients with shared items must divide counts
-		validEntriesByIngredient = resolveIngredientAmounts(validEntriesByIngredient);
+		validEntriesByIngredient = resolveIngredientAmounts(validEntriesByIngredient, roundLimit);
 
 		// Determine the bottlenecking ingredient
 		int minCount = Integer.MAX_VALUE;
@@ -1743,13 +1781,13 @@ public class StockKeeperRequestScreen extends AbstractSimiContainerScreen<StockK
 			list.remove(chosen);
 	}
 
-	private List<List<BigItemStack>> resolveIngredientAmounts(List<List<BigItemStack>> validIngredients) {
+	private List<List<BigItemStack>> resolveIngredientAmounts(List<List<BigItemStack>> validIngredients, int roundLimit) {
 		List<List<BigItemStack>> resolvedIngredients = new ArrayList<>();
 		for (int i = 0; i < validIngredients.size(); i++)
 			resolvedIngredients.add(new ArrayList<>());
 
 		boolean everythingTaken = false;
-		while (!everythingTaken) {
+		while (!everythingTaken && roundLimit-- > 0) {
 			everythingTaken = true;
 			Ingredients:
 			for (int i = 0; i < validIngredients.size(); i++) {

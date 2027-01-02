@@ -36,12 +36,12 @@ public class StockKeeperTransferHandler implements TransferHandler {
 		if (!(found instanceof CraftingRecipe recipe) || !(recipe instanceof ShapedRecipe || recipe instanceof ShapelessRecipe)
 			|| recipe.isSpecial() || !recipe.canCraftInDimensions(3, 3) || !matches(display, recipe, mc))
 			return Result.createNotApplicable();
-		if (!screen.canOrderRecipe(recipe))
+		int batches = context.isStackedCrafting() ? recipe.getResultItem(mc.level.registryAccess()).getMaxStackSize() : 1;
+		if (!context.isActuallyCrafting() && !screen.canOrderRecipe(recipe, batches))
 			return Result.createFailed(CreateLang.translate("gui.stock_keeper.not_in_stock").component()).blocksFurtherHandling();
 		if (context.isActuallyCrafting()) {
-			int batches = context.isStackedCrafting() ? recipe.getResultItem(mc.level.registryAccess()).getMaxStackSize() : 1;
 			if (!screen.orderRecipe(recipe, batches))
-				return Result.createFailed(CreateLang.translate("gui.stock_keeper.not_in_stock").component()).blocksFurtherHandling();
+				return Result.createFailed(CreateLang.translate("gui.stock_keeper.not_in_stock").component()).blocksFurtherHandling(false);
 			mc.setScreen(screen);
 		}
 		return Result.createSuccessful();
