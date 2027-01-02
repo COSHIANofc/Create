@@ -162,6 +162,7 @@ public class CreateEmiPlugin implements EmiPlugin {
 		});
 
 		registry.addRecipeHandler(AllMenuTypes.CRAFTING_BLUEPRINT.get(), new BlueprintTransferHandler());
+		registry.addRecipeHandler(AllMenuTypes.STOCK_KEEPER_REQUEST.get(), new StockKeeperTransferHandler());
 
 		// note: class is an exact match, cannot use AbstractFilterScreen here
 		registry.addDragDropHandler(FilterScreen.class, new GhostIngredientHandler());
