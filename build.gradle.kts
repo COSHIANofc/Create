@@ -32,6 +32,15 @@ providers.gradleProperty("forkVersion").orNull?.let { requestedForkVersion ->
 
 group = "com.simibubi.create"
 
+providers.gradleProperty("forkBuildDir").orNull?.let { requestedBuildDir ->
+    layout.buildDirectory.set(file(requestedBuildDir))
+}
+
+val forkFlywheelRepo = providers.gradleProperty("forkFlywheelRepo").orNull
+val forkFlywheelVersion = providers.gradleProperty("forkFlywheelVersion").orNull
+require((forkFlywheelRepo == null) == (forkFlywheelVersion == null)) { "Supply both forkFlywheelRepo and forkFlywheelVersion, or neither." }
+val effectiveFlywheelVersion = forkFlywheelVersion ?: libs.versions.flywheel.get()
+
 repositories {
     fun mavenProviding(url: String, vararg groups: String) {
         exclusiveContent {
@@ -40,6 +49,14 @@ repositories {
                     includeGroupAndSubgroups(group)
                 }
             }
+        }
+    }
+
+    if (forkFlywheelRepo != null) {
+        val localRepo = file(forkFlywheelRepo)
+        require(localRepo.isDirectory) { "Missing fork Flywheel Maven repository: $localRepo" }
+        exclusiveContent {
+            forRepositories(maven(localRepo.toURI())).filter { includeGroup("dev.coshian.flywheel") }
         }
     }
 
@@ -87,7 +104,11 @@ dependencies {
         exclude(group = "io.github.fabricators_of_create.Porting-Lib")
     }
 
-    modApiInclude(libs.flywheel)
+    if (forkFlywheelRepo != null) {
+        modApiInclude("dev.coshian.flywheel:flywheel-fabric-$mcVer:$effectiveFlywheelVersion")
+    } else {
+        modApiInclude(libs.flywheel)
+    }
     modApiInclude(libs.ponder)
     modApiInclude(libs.bundles.config)
     modApiInclude(libs.rea)
@@ -191,6 +212,12 @@ loom {
     }
 }
 
+tasks.named<Jar>("jar") {
+    from(rootProject.file("LICENSE.md")) {
+        into("META-INF")
+    }
+}
+
 tasks.named<ProcessResources>("processResources") {
     exclude("**/*.bbmodel", "**/*.lnk")
 
@@ -199,7 +226,7 @@ tasks.named<ProcessResources>("processResources") {
         "minecraft_version" to libs.versions.minecraft.get(),
         "loader_version" to libs.versions.fabric.loader.get(),
         "fabric_version" to libs.versions.fabric.api.get(),
-        "flywheel_version" to libs.versions.flywheel.get(),
+        "flywheel_version" to effectiveFlywheelVersion,
         "ponder_version" to libs.versions.ponder.get(),
         "registrate_version" to libs.versions.registrate.get(),
         "forge_config_version" to libs.versions.forge.config.get(),
