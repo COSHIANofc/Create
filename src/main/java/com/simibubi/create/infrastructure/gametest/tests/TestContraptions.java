@@ -6,9 +6,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.simibubi.create.AllBlockEntityTypes;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllEntityTypes;
+import com.simibubi.create.Create;
+import com.simibubi.create.content.contraptions.AssemblyException;
 import com.simibubi.create.content.contraptions.Contraption;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import com.simibubi.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
 import com.simibubi.create.content.contraptions.elevator.ElevatorPulleyBlockEntity;
+import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
+import com.simibubi.create.content.contraptions.glue.SuperGlueSelectionHelper;
+import com.simibubi.create.content.contraptions.pulley.PulleyContraption;
 import com.simibubi.create.content.kinetics.transmission.sequencer.SequencedGearshiftBlock;
 import com.simibubi.create.infrastructure.gametest.CreateGameTestHelper;
 import com.simibubi.create.infrastructure.gametest.GameTestGroup;
@@ -16,6 +22,7 @@ import com.simibubi.create.infrastructure.gametest.GameTestGroup;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.item.Item;
@@ -25,6 +32,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
+import net.minecraft.world.phys.AABB;
 
 import io.github.fabricators_of_create.porting_lib.fluids.FluidStack;
 
@@ -190,6 +198,102 @@ public class TestContraptions {
 				helper.getBlockEntity(AllBlockEntityTypes.ELEVATOR_PULLEY.get(), pulley).clicked();
 			}
 		});
+	}
+
+	@GameTest(template = "glue_disassembly")
+	public static void glueDisassembly(CreateGameTestHelper helper) throws AssemblyException {
+		ServerLevel level = helper.getLevel();
+		BlockPos source = helper.absolutePos(new BlockPos(2, 2, 2));
+		BlockPos target = source.south(3);
+		for (int i = 0; i < 3; i++)
+			level.setBlockAndUpdate(source.east(i), Blocks.STONE.defaultBlockState());
+
+		AABB first = SuperGlueEntity.span(source, source.east());
+		AABB second = SuperGlueEntity.span(source.east(), source.east(2));
+		// Model accumulated coincident glue and a legitimate non-identical overlap.
+		for (int i = 0; i < 3; i++)
+			helper.assertTrue(level.addFreshEntity(new SuperGlueEntity(level, first)), "Failed to add duplicate");
+		helper.assertTrue(level.addFreshEntity(new SuperGlueEntity(level, second)), "Failed to add overlap");
+		assertGlueCount(helper, first, 3);
+		assertGlueCount(helper, second, 1);
+
+		for (int cycle = 0; cycle < 4; cycle++) {
+			PulleyContraption contraption = new PulleyContraption(0);
+			helper.assertTrue(contraption.assemble(level, source), "Failed to assemble");
+			helper.assertTrue(contraption.getBlocks().size() == 3, "Overlapping glue must move all blocks");
+			contraption.removeBlocksFromWorld(level, BlockPos.ZERO);
+			assertGlueCount(helper, first, 0);
+			assertGlueCount(helper, second, 0);
+			contraption.getStorage().initialize();
+
+			AABB targetFirst = SuperGlueEntity.span(target, target.east());
+			AABB targetSecond = SuperGlueEntity.span(target.east(), target.east(2));
+			if (cycle == 0)
+				helper.assertTrue(level.addFreshEntity(new SuperGlueEntity(level, targetFirst)), "Failed to add destination glue");
+			contraption.addBlocksToWorld(level, new StructureTransform(target, 0, 0, 0));
+			assertGlueCount(helper, targetFirst, 1);
+			assertGlueCount(helper, targetSecond, 1);
+			for (int i = 0; i < 3; i++)
+				helper.assertTrue(level.getBlockState(target.east(i)).is(Blocks.STONE), "Missing moved block");
+
+			BlockPos previousSource = source;
+			source = target;
+			target = previousSource;
+			first = targetFirst;
+			second = targetSecond;
+		}
+		helper.succeed();
+	}
+
+	@GameTest(template = "glue_minimization")
+	public static void glueMinimization(CreateGameTestHelper helper) throws AssemblyException {
+		ServerLevel level = helper.getLevel();
+		BlockPos source = helper.absolutePos(new BlockPos(2, 2, 2));
+		BlockPos north = source.north();
+		BlockPos south = source.east().south();
+		for (BlockPos pos : List.of(source, source.east(), north, south))
+			level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+
+		// Both initially distinct glue regions are valid ordinary player selections.
+		for (List<BlockPos> endpoints : List.of(List.of(north, source.east()), List.of(source, south))) {
+			BlockPos from = endpoints.get(0);
+			BlockPos to = endpoints.get(1);
+			var group = SuperGlueSelectionHelper.searchGlueGroup(level, from, to, false);
+			helper.assertTrue(group != null && group.contains(to), "Invalid glue selection");
+			helper.assertTrue(level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(from, to))),
+				"Failed to add distinct glue");
+		}
+		AABB northern = SuperGlueEntity.span(north, source.east());
+		AABB southern = SuperGlueEntity.span(source, south);
+		AABB cropped = SuperGlueEntity.span(source, source.east());
+		assertGlueCount(helper, northern, 1);
+		assertGlueCount(helper, southern, 1);
+		assertGlueCount(helper, cropped, 0);
+
+		// The previously glued extensions become air; the two remaining stones still move together.
+		level.removeBlock(north, false);
+		level.removeBlock(south, false);
+		PulleyContraption contraption = new PulleyContraption(0);
+		helper.assertTrue(contraption.assemble(level, source), "Failed to assemble");
+		helper.assertTrue(contraption.getBlocks().size() == 2, "Expected two remaining stones");
+		contraption.removeBlocksFromWorld(level, BlockPos.ZERO);
+		assertGlueCount(helper, northern, 0);
+		assertGlueCount(helper, southern, 0);
+		contraption.getStorage().initialize();
+
+		contraption.addBlocksToWorld(level, new StructureTransform(source, 0, 0, 0));
+		assertGlueCount(helper, cropped, 1);
+		helper.assertTrue(level.getBlockState(source).is(Blocks.STONE)
+			&& level.getBlockState(source.east()).is(Blocks.STONE), "Missing moved stone");
+		helper.succeed();
+	}
+
+	private static void assertGlueCount(CreateGameTestHelper helper, AABB volume, int count) {
+		int actual = helper.getLevel().getEntitiesOfClass(SuperGlueEntity.class, volume,
+			glue -> volume.equals(glue.getBoundingBox())).size();
+		if (actual != count)
+			Create.LOGGER.warn("Glue GameTest: expected {} exact volumes, found {} at {}", count, actual, volume);
+		helper.assertTrue(actual == count, "Expected " + count + " exact glue volumes, found " + actual);
 	}
 
 	@GameTest(template = "roller_filling")
