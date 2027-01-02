@@ -15,9 +15,12 @@ import net.createmod.catnip.data.Iterate;
 import net.createmod.catnip.math.BlockFace;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.WorldlyContainer;
 import net.minecraft.world.WorldlyContainerHolder;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -26,6 +29,10 @@ import net.minecraft.world.level.block.state.properties.Property;
 
 public class AllInventoryIdentifiers {
 	public static void registerDefaults() {
+		// Compacting drawers expose the same fractional pool through each usable face.
+		InventoryIdentifier.REGISTRY.registerProvider(block -> isCompactingDrawer(block)
+			? AllInventoryIdentifiers::compactingDrawer : null);
+
 		// identify known single blocks
 		InventoryIdentifier.REGISTRY.registerProvider(SimpleRegistry.Provider.forBlockTag(
 			AllBlockTags.SINGLE_BLOCK_INVENTORIES.tag, AllInventoryIdentifiers::single
@@ -53,6 +60,23 @@ public class AllInventoryIdentifiers {
 			BlockEntity be = level.getBlockEntity(face.getPos());
 			return be instanceof ItemVaultBlockEntity vault ? vault.getInvId() : null;
 		});
+	}
+
+	public static boolean isCompactingDrawer(Block block) {
+		var id = BuiltInRegistries.BLOCK.getKey(block);
+		return id.getNamespace().equals("storagedrawers")
+			&& (id.getPath().startsWith("compacting_") || id.getPath().startsWith("framed_compacting_"));
+	}
+
+	record CompactingDrawerInventory(ResourceKey<Level> dimension, BlockPos pos) implements InventoryIdentifier {
+		@Override
+		public boolean contains(BlockFace face) {
+			return pos.equals(face.getPos());
+		}
+	}
+
+	private static InventoryIdentifier compactingDrawer(Level level, BlockState state, BlockFace face) {
+		return new CompactingDrawerInventory(level.dimension(), face.getPos().immutable());
 	}
 
 	private static InventoryIdentifier single(Level level, BlockState state, BlockFace face) {

@@ -1,8 +1,10 @@
 package com.simibubi.create.content.logistics.packager;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -44,6 +46,7 @@ import net.createmod.catnip.math.BlockFace;
 import net.createmod.catnip.nbt.NBTHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -93,6 +96,13 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	public String customComputerAddress;
 
 	private InventorySummary availableItems;
+	// The sequential summary tracks network arrivals; raw input counts track restock arrivals.
+	private InventorySummary displayAvailableItems;
+	private InventorySummary visibleInputItems;
+	// Ephemeral per-resource attribution captured by the existing scan, not persisted.
+	private Map<ItemVariant, Map<Object, Long>> knownFractionalStock = Map.of();
+	// The physical pool and wrapper adapters are pinned to the inspected mod implementations.
+	private static final boolean TRACK_FRACTIONAL_STOCK = ReadOnlyDrawerReplay.isSupported();
 	private VersionedInventoryTrackerBehaviour invVersionTracker;
 
 	private AdvancementBehaviour advancements;
@@ -191,42 +201,121 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 	}
 
 	public InventorySummary getAvailableItems(boolean scanInputSlots) {
-		if (availableItems != null && invVersionTracker.stillWaiting(targetInventory.getInventory()))
-			return availableItems;
+		Storage<ItemVariant> targetInv = targetInventory.getInventoryRefreshingIfInvalidated();
+		if (availableItems != null && displayAvailableItems != null && visibleInputItems != null
+			&& (!TRACK_FRACTIONAL_STOCK || knownFractionalStock != null)
+			&& invVersionTracker.stillWaiting(targetInv))
+			return scanInputSlots ? visibleInputItems : displayAvailableItems;
 
-		InventorySummary availableItems = new InventorySummary();
+		InventorySummary sequential = new InventorySummary();
+		InventorySummary display = new InventorySummary();
+		InventorySummary visible = new InventorySummary();
 
-		Storage<ItemVariant> targetInv = targetInventory.getInventory();
 		if (targetInv == null || targetInv instanceof PackagerItemHandler) {
-			this.availableItems = availableItems;
-			return availableItems;
+			this.availableItems = sequential;
+			this.displayAvailableItems = display;
+			this.visibleInputItems = visible;
+			this.knownFractionalStock = Map.of();
+			return scanInputSlots ? visible : display;
 		}
 
 		if (targetInv instanceof BottomlessItemHandler bih) {
-			availableItems.add(bih.getStackInSlot(0), BigItemStack.INF);
-			this.availableItems = availableItems;
-			return availableItems;
+			sequential.add(bih.getStackInSlot(0), BigItemStack.INF);
+			this.availableItems = sequential;
+			this.displayAvailableItems = sequential;
+			this.visibleInputItems = sequential;
+			this.knownFractionalStock = Map.of();
+			return sequential;
 		}
 
-		try (Transaction t = Transaction.openOuter()) {
-			for (StorageView<ItemVariant> view : targetInv.nonEmptyViews()) {
-				ItemVariant resource = view.getResource();
-				long amount = scanInputSlots ? view.getAmount() : view.extract(resource, view.getAmount(), t);
-				availableItems.add(resource, amount);
-			}
+		// Capture all three modes from the same version. A raw input-slot request must
+		// never replace the extractable stock summary used to allocate packages.
+		SharedStockScanner.Scan<ItemVariant> scan;
+		if (shouldTrackFractionalStock()) {
+			SharedStockScanner.DetailedScan<ItemVariant, Object> detailed =
+				SharedStockScanner.scanWithDetails(targetInv, FractionalDrawerIdentity::identify);
+			scan = detailed.summary();
+			knownFractionalStock = detailed.knownByResource();
+		} else {
+			scan = SharedStockScanner.scanWithSequential(targetInv);
+			knownFractionalStock = Map.of();
 		}
+		scan.sequential().forEach(sequential::add);
+		scan.independentlyAvailable().forEach(display::add);
+		scan.visible().forEach(visible::add);
 
-		invVersionTracker.awaitNewVersion(targetInventory.getInventory());
-		submitNewArrivals(this.availableItems, availableItems);
-		this.availableItems = availableItems;
-		return availableItems;
+		invVersionTracker.awaitNewVersion(targetInv);
+		// A legacy LastSummary may have held either measure. Without a separately
+		// persisted raw baseline, establish one without crediting a fictitious delivery.
+		submitNewArrivals(this.availableItems, sequential, this.visibleInputItems, visible);
+		this.availableItems = sequential;
+		this.displayAvailableItems = display;
+		this.visibleInputItems = visible;
+		return scanInputSlots ? visible : display;
 	}
 
-	private void submitNewArrivals(InventorySummary before, InventorySummary after) {
-		if (before == null || after.isEmpty())
+	public static boolean isTrackingFractionalStock() {
+		return TRACK_FRACTIONAL_STOCK;
+	}
+
+	private boolean shouldTrackFractionalStock() {
+		if (!TRACK_FRACTIONAL_STOCK || level == null)
+			return false;
+		BlockPos pos = targetInventory.getTarget().getOpposite().getPos();
+		if (!level.isLoaded(pos))
+			return false;
+		String namespace = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).getNamespace();
+		return namespace.equals("storagedrawers") || namespace.equals("toms_storage");
+	}
+
+	/** Call only after getAvailableItems; the map is an ephemeral scan result. */
+	public Map<Object, Long> getKnownFractionalStock(ItemStack resource) {
+		return knownFractionalStock == null ? Map.of()
+			: java.util.Collections.unmodifiableMap(knownFractionalStock.getOrDefault(ItemVariant.of(resource), Map.of()));
+	}
+
+	/** Exact-version drawer identity only; do not guess the leaves of other destination types. */
+	public static Set<Object> excludedFractionalPools(@Nullable IdentifiedInventory ignored) {
+		if (!TRACK_FRACTIONAL_STOCK || ignored == null || !FractionalDrawerIdentity.isDirectDrawerStorage(ignored.handler()))
+			return Set.of();
+		return PoolExclusion.keys(ignored.handler(), view -> (Object) FractionalDrawerIdentity.identify(view));
+	}
+
+	public PoolExclusion.Stock stockExcluding(ItemStack item, int total, Set<Object> excluded) {
+		return PoolExclusion.subtract(total, getKnownFractionalStock(item), excluded);
+	}
+
+	public static Storage<ItemVariant> scopedReservationProvider(Storage<ItemVariant> provider, Set<Object> excluded) {
+		return PoolExclusion.forReservation(provider, excluded, FractionalDrawerIdentity::identify);
+	}
+
+	/** Verify this additional request against earlier allocations to the same packager, without mutation. */
+	public int availableAfterRequests(Collection<PackagingRequest> previous, ItemStack item, int requested) {
+		return availableAfterRequests(previous, item, requested, Set.of());
+	}
+
+	public int availableAfterRequests(Collection<PackagingRequest> previous, ItemStack item, int requested,
+		Set<Object> excluded) {
+		if (previous.isEmpty())
+			return requested;
+		Storage<ItemVariant> target = targetInventory.getInventoryRefreshingIfInvalidated();
+		if (target == null || target instanceof PackagerItemHandler)
+			return 0;
+		if (target instanceof BottomlessItemHandler)
+			return requested;
+		List<Map.Entry<ItemVariant, Long>> reserved = previous.stream()
+			.map(request -> Map.entry(ItemVariant.of(request.item()), (long) request.getCount())).toList();
+		return (int) SharedStockScanner.availableAfter(scopedReservationProvider(target, excluded), reserved,
+			ItemVariant.of(item), requested);
+	}
+
+	private void submitNewArrivals(InventorySummary before, InventorySummary after,
+		InventorySummary beforeInput, InventorySummary afterInput) {
+		if (before == null && beforeInput == null)
 			return;
 
-		Set<RequestPromiseQueue> promiseQueues = new HashSet<>();
+		Set<RequestPromiseQueue> networkPromises = new HashSet<>();
+		Set<RequestPromiseQueue> restockerPromises = new HashSet<>();
 
 		for (Direction d : Iterate.directions) {
 			if (!level.isLoaded(worldPosition.relative(d)))
@@ -243,7 +332,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 				for (FactoryPanelBehaviour behaviour : fpbe.panels.values()) {
 					if (!behaviour.isActive())
 						continue;
-					promiseQueues.add(behaviour.restockerPromises);
+					restockerPromises.add(behaviour.restockerPromises);
 				}
 			}
 
@@ -255,19 +344,24 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 				UUID freqId = plbe.behaviour.freqId;
 				if (!Create.LOGISTICS.hasQueuedPromises(freqId))
 					continue;
-				promiseQueues.add(Create.LOGISTICS.getQueuedPromises(freqId));
+				networkPromises.add(Create.LOGISTICS.getQueuedPromises(freqId));
 			}
 		}
 
-		if (promiseQueues.isEmpty())
-			return;
+		creditArrivals(networkPromises, before, after);
+		creditArrivals(restockerPromises, beforeInput, afterInput);
+	}
 
-		for (BigItemStack entry : after.getStacks())
-			before.add(entry.stack, -entry.count);
-		for (RequestPromiseQueue queue : promiseQueues)
-			for (BigItemStack entry : before.getStacks())
-				if (entry.count < 0)
-					queue.itemEnteredSystem(entry.stack, -entry.count);
+	private static void creditArrivals(Set<RequestPromiseQueue> queues, InventorySummary before, InventorySummary after) {
+		if (queues.isEmpty() || before == null || after.isEmpty())
+			return;
+		for (BigItemStack entry : after.getStacks()) {
+			int arrived = entry.count - before.getCountOf(entry.stack);
+			if (arrived <= 0)
+				continue;
+			for (RequestPromiseQueue queue : queues)
+				queue.itemEnteredSystem(entry.stack, arrived);
+		}
 	}
 
 	@Override
@@ -392,7 +486,7 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		if (queuedRequests == null && (!heldBox.isEmpty() || animationTicks != 0 || buttonCooldown > 0))
 			return;
 
-		Storage<ItemVariant> targetInv = targetInventory.getInventory();
+		Storage<ItemVariant> targetInv = targetInventory.getInventoryRefreshingIfInvalidated();
 		if (targetInv == null || targetInv instanceof PackagerItemHandler)
 			return;
 
@@ -430,7 +524,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 			while (continuePacking) {
 				continuePacking = false;
 
-				for (StorageView<ItemVariant> view : targetInv.nonEmptyViews()) {
+				Set<Object> excluded = requestQueue && nextRequest != null ? nextRequest.excludedFractionalPools() : Set.of();
+				for (StorageView<ItemVariant> view : PoolExclusion.eligibleViews(targetInv, excluded, FractionalDrawerIdentity::identify)) {
 					try (Transaction t = Transaction.openOuter()) {
 						ItemVariant resource = view.getResource();
 						boolean bulky = !resource.getItem().canFitInsideContainerItems();
@@ -588,6 +683,9 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		queuedExitingPackages = NBTHelper.readCompoundList(compound.getList("QueuedExitingPackages", Tag.TAG_COMPOUND), BigItemStack::read);
 		if (compound.contains("LastSummary"))
 			availableItems = InventorySummary.read(compound.getCompound("LastSummary"));
+		visibleInputItems = compound.contains("LastInputSummary")
+			? InventorySummary.read(compound.getCompound("LastInputSummary")) : null;
+		knownFractionalStock = null;
 	}
 
 	@Override
@@ -606,6 +704,8 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		compound.put("QueuedExitingPackages", NBTHelper.writeCompoundList(queuedExitingPackages, BigItemStack::write));
 		if (availableItems != null)
 			compound.put("LastSummary", availableItems.write());
+		if (visibleInputItems != null)
+			compound.put("LastInputSummary", visibleInputItems.write());
 	}
 
 	@Override
@@ -643,11 +743,14 @@ public class PackagerBlockEntity extends SmartBlockEntity implements SidedStorag
 		if (inventory == null)
 			return false;
 
-		Storage<ItemVariant> targetHandler = this.targetInventory.getInventory();
+		Storage<ItemVariant> targetHandler = this.targetInventory.getInventoryRefreshingIfInvalidated();
 		if (targetHandler == null)
 			return false;
 
 		if (inventory.identifier() != null) {
+			if (inventory.identifier() instanceof AllInventoryIdentifiers.CompactingDrawerInventory drawer
+				&& (level == null || !drawer.dimension().equals(level.dimension())))
+				return false;
 			BlockFace face = this.targetInventory.getTarget().getOpposite();
 			return inventory.identifier().contains(face);
 		} else {

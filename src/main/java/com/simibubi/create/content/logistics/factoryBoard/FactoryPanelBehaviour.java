@@ -27,6 +27,7 @@ import com.simibubi.create.content.logistics.factoryBoard.FactoryPanelBlock.Pane
 import com.simibubi.create.content.logistics.filter.FilterItem;
 import com.simibubi.create.content.logistics.filter.FilterItemStack;
 import com.simibubi.create.content.logistics.packagePort.frogport.FrogportBlockEntity;
+import com.simibubi.create.content.logistics.packager.IdentifiedInventory;
 import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.packager.PackagerBlockEntity;
 import com.simibubi.create.content.logistics.packager.PackagingRequest;
@@ -477,8 +478,15 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 				new PackageOrderWithCrafts(new PackageOrder(new ArrayList<>(entry.getValue())), craftingContext.orderedCrafts());
 			Multimap<PackagerBlockEntity, PackagingRequest> request =
 				LogisticsManager.findPackagersForRequest(entry.getKey(), order, null, recipeAddress);
+			InventorySummary planned = new InventorySummary();
+			request.values().forEach(proposed -> planned.add(proposed.item(), proposed.getCount()));
+			if (request.isEmpty() || order.stacks().stream().anyMatch(wanted -> planned.getCountOf(wanted.stack) < wanted.count))
+				return;
 			requests.add(request);
 		}
+
+		if (!LogisticsManager.canFulfillCombinedRequests(requests))
+			return;
 
 		// Check if any packager is busy - cancel all
 		for (Multimap<PackagerBlockEntity, PackagingRequest> entry : requests)
@@ -505,10 +513,13 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 
 		FactoryPanelBlockEntity panelBE = panelBE();
 		PackagerBlockEntity packager = panelBE.getRestockedPackager();
-		if (packager == null || !packager.targetInventory.hasInventory())
+		if (packager == null || packager.targetInventory.getInventoryRefreshingIfInvalidated() == null)
 			return;
 
-		int availableOnNetwork = LogisticsManager.getStockOf(network, item, packager.targetInventory.getIdentifiedInventory());
+		IdentifiedInventory ignoredInventory = packager.targetInventory.getIdentifiedInventory();
+		if (ignoredInventory == null)
+			return;
+		int availableOnNetwork = LogisticsManager.getStockOf(network, item, ignoredInventory);
 		if (availableOnNetwork == 0) {
 			sendEffect(getPanelPosition(), false);
 			return;
@@ -526,7 +537,7 @@ public class FactoryPanelBehaviour extends FilteringBehaviour implements MenuPro
 		sendEffect(getPanelPosition(), true);
 
 		if (!LogisticsManager.broadcastPackageRequest(network, RequestType.RESTOCK, order,
-			packager.targetInventory.getIdentifiedInventory(), recipeAddress))
+			ignoredInventory, recipeAddress))
 			return;
 
 		restockerPromises.add(new RequestPromise(orderedItem));

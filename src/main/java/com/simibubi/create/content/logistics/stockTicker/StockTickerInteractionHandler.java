@@ -13,6 +13,7 @@ import com.simibubi.create.content.contraptions.actors.seat.SeatEntity;
 import com.simibubi.create.content.logistics.BigItemStack;
 import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedBehaviour.RequestType;
+import com.simibubi.create.content.logistics.packagerLink.LogisticsManager;
 import com.simibubi.create.content.logistics.tableCloth.ShoppingListItem;
 import com.simibubi.create.content.logistics.tableCloth.ShoppingListItem.ShoppingList;
 import com.simibubi.create.foundation.utility.CreateLang;
@@ -150,6 +151,20 @@ public class StockTickerInteractionHandler {
 			return;
 		}
 
+		// Convertible stock can be individually available without being jointly available.
+		// Prepare the exact allocation and reject incomplete/busy orders before taking any payment.
+		String address = ShoppingListItem.getAddress(mainHandItem);
+		var prepared = LogisticsManager.findPackagersForRequest(tickerBE.behaviour.freqId,
+			PackageOrderWithCrafts.simple(order.stacks()), null, address);
+		InventorySummary planned = new InventorySummary();
+		prepared.values().forEach(request -> planned.add(request.item(), request.getCount()));
+		if (prepared.isEmpty() || order.stacks().stream().anyMatch(entry -> planned.getCountOf(entry.stack) < entry.count)
+			|| prepared.keySet().stream().anyMatch(packager -> packager.isTooBusyFor(RequestType.PLAYER))) {
+			AllSoundEvents.DENY.playOnServer(level, player.blockPosition());
+			CreateLang.translate("gui.stock_keeper.request_failed").style(ChatFormatting.RED).sendStatus(player);
+			return;
+		}
+
 		// Transfer payment to stock ticker
 		for (boolean simulate : Iterate.trueAndFalse) {
 			InventorySummary tally = paymentEntries.copy();
@@ -189,7 +204,9 @@ public class StockTickerInteractionHandler {
 			toTransfer.forEach(s -> TransferUtil.insertItem(tickerBE.receivedPayments, s));
 		}
 
-		tickerBE.broadcastPackageRequest(RequestType.PLAYER, order, null, ShoppingListItem.getAddress(mainHandItem));
+		LogisticsManager.performPackageRequests(prepared);
+		tickerBE.previouslyUsedAddress = address;
+		tickerBE.notifyUpdate();
 		player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
 		if (!order.isEmpty())
 			AllSoundEvents.STOCK_TICKER_TRADE.playOnServer(level, tickerBE.getBlockPos());

@@ -1,6 +1,7 @@
 package com.simibubi.create.content.logistics.packager;
 
 import javax.annotation.Nullable;
+import java.util.Set;
 
 import org.apache.commons.lang3.mutable.MutableBoolean;
 import org.apache.commons.lang3.mutable.MutableInt;
@@ -11,7 +12,23 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
 
 public record PackagingRequest(ItemStack item, MutableInt count, String address, int linkIndex,
-	MutableBoolean finalLink, MutableInt packageCounter, int orderId, @Nullable PackageOrderWithCrafts context) {
+	MutableBoolean finalLink, MutableInt packageCounter, int orderId, @Nullable PackageOrderWithCrafts context,
+	Set<Object> excludedFractionalPools) {
+
+	// Physical identity is deliberately runtime-only; these requests are dispatched synchronously.
+	public PackagingRequest {
+		excludedFractionalPools = Set.copyOf(excludedFractionalPools);
+	}
+
+	public PackagingRequest(ItemStack item, MutableInt count, String address, int linkIndex,
+		MutableBoolean finalLink, MutableInt packageCounter, int orderId, @Nullable PackageOrderWithCrafts context) {
+		this(item, count, address, linkIndex, finalLink, packageCounter, orderId, context, Set.of());
+	}
+
+	public PackagingRequest excludingFractionalPools(Set<Object> excluded) {
+		return excluded.isEmpty() ? this : new PackagingRequest(item, count, address, linkIndex, finalLink,
+			packageCounter, orderId, context, excluded);
+	}
 
 	public static PackagingRequest create(ItemStack item, int count, String address, int linkIndex,
 		MutableBoolean finalLink, int packageCount, int orderId, @Nullable PackageOrderWithCrafts context) {
@@ -44,6 +61,8 @@ public record PackagingRequest(ItemStack item, MutableInt count, String address,
 	}
 
 	public CompoundTag toNBT() {
+		if (!excludedFractionalPools.isEmpty())
+			throw new IllegalStateException("A scoped packaging request cannot be persisted without its physical destination");
 		CompoundTag tag = new CompoundTag();
 		tag.putInt("Count", count.intValue());
 		tag.put("Item", item.serializeNBT());
